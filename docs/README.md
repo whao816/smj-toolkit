@@ -2,6 +2,8 @@
 
 ## 当前参考
 
+- [0.3.0 发布说明](release-0.3.0-notes.md) —— GitHub Release 正文：亮点、验证范围、升级注意（与 0.3.0rc1 代码相同）、已知限制、附件
+- [0.3.0 验证记录](validation-0.3.0.md) —— 发布前置核对表（版本/provenance/demo/测试/构建）、SIESTA 端到端与 k 收敛、热导层序修复与自旋链口径、未验证边界与复现命令
 - [SIESTA 零偏压电子输运路线设计](siesta-zero-bias-transport-design.md) —— 平坦或针尖 Au(111) 接触的六阶段方案、数据交接与验收条件
 - [SIESTA 零偏压路线验证记录（2026-11-27）](validation-siesta-2026-11-27.md) —— gpu1 上 bpy/ppd 两套平坦 Au(111) 接触的六阶段真实运行：工程证据、G/G₀、物理 `inconclusive` 的边界与复现命令
 - [SIESTA 横向 k 点与屏蔽验证记录（2026-11-28）](validation-siesta-kconv-2026-11-28.md) —— bpy 3×3→5×5 与 5×5→7×7 均未达 1%（+22.9%/+5.6%），ppd 3×3→5×5 为 −0.7%；屏蔽两例均 passed，含 E_F 偏移与判定口径

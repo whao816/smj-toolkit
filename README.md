@@ -108,6 +108,19 @@ prepare 也把同样的 `species.json` 写进阶段目录，collect 搬进 `resu
 2CN 未登记文献通道，按实测 Seebeck 负号自洽归入 LUMO 侧。BDT 族判据只对标定族生效，
 AZ/2CN 不做该族比对。
 
+**0.3.0 新增：SIESTA/TranSIESTA 零偏压路线**（2026-11-27/28，gpu1）。同样平坦
+Au(111) 接触下贯通六阶段，两套体系的工程判定都通过，物理判定仍是 `inconclusive`；
+横向 k 收敛只在 ppd 上成立，详见 [`docs/validation-0.3.0.md`](docs/validation-0.3.0.md)：
+
+| 体系 | 锚定 | 横向 k（G/G0） | 判定 |
+|---|---|---|---|
+| bipyridine (bpy) | N / N | 3×3 1.814e-3 → 5×5 2.229e-3 → 7×7* 2.355e-3 | 工程 passed；数值 **failed**（+22.9%/+5.6%）；物理 inconclusive |
+| p-phenylenediamine (ppd) | N / N | 3×3 0.4440 → 5×5 0.4408 | 工程 passed；数值 passed（−0.73%）；物理 inconclusive |
+
+`*` 7×7 复用 5×5 的器件 SCF、只跑 TBtrans。两套 5×5 运行的 Mulliken 屏蔽均通过
+（最外两层 |Δq|<10⁻³ e）。SIESTA 侧 FDF 未启用色散，接触几何不能与 AIMS 的
+TS-vdW 口径直接互比；bpy 的 3×3/5×5 值只能视为未收敛。
+
 ## 1. 安装
 
 要求 **Python ≥ 3.10**；运行时依赖只有 **PyYAML** 与 **numpy**。发布包已在 Ubuntu 26.04 / Python 3.14.4 上完成 wheel 与 sdist 的用户视角安装冒烟（`smj verify` / `init` / `plan`）；CI 矩阵覆盖 Python 3.10–3.14（Ubuntu）与 3.12–3.14（Windows）。
@@ -119,7 +132,7 @@ python -m pip install -e .
 # 或构建 wheel 后安装（产物在 dist/）
 python scripts/gen_junction_provenance.py           # 先刷新内核台账（PROVENANCE.json 随 wheel 分发）
 python scripts/build_wheel.py --check       # 只用标准库，不需要 setuptools/build；--check 按 RECORD 校验
-python -m pip install dist/smj_toolkit-0.3.0rc1-py3-none-any.whl
+python -m pip install dist/smj_toolkit-0.3.0-py3-none-any.whl
 ```
 
 可选依赖：
