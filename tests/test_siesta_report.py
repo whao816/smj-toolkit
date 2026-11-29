@@ -128,3 +128,30 @@ def test_screening_text_keeps_small_deviations_visible():
     assert "1.30e-05" in text
     assert "-7.40e-06" in text
     assert "6.10e-04" in text
+
+
+def test_report_rediscovers_collected_dscf_without_extra_flag(workdir):
+    """可选阶段标记丢失时（旧 state.json / 别的命令覆盖），report 仍要看到
+    已采集的 molecule_dscf，否则 manifest.dscf 恒为 null、ΔSCF 小节消失。"""
+    cfg, state = completed(workdir)
+    layout = RunLayout(cfg.run_dir)
+    directory = layout.ensure_stage("molecule_dscf")
+    payload = {
+        "schema": "smj.siesta-dscf.v1",
+        "ip_eV": 9.5, "ea_eV": 2.0, "u_eV": 7.5,
+        "ip_raw_eV": 10.0, "ea_raw_eV": -3.0, "u_raw_eV": 13.0,
+        "madelung_value_missing": True,
+        "states": {"neutral": {"charge": 0, "multiplicity": 1,
+                               "energy_eV": -927.0, "scf_iterations": 16}},
+    }
+    dump(directory / "dscf.json", payload)
+    state.set("molecule_dscf", status="collected",
+              outputs_sha256={"dscf.json": sha(directory / "dscf.json")},
+              siesta_protocol=stage_protocol(cfg, "molecule_dscf"))
+    state.save(layout.state_path)
+    assert not (state.extra.get("stages") or {}), "前提：extra 里没有可选阶段标记"
+
+    data = generate_report(cfg, include_checks=True)
+    assert data["manifest"]["dscf"]["ip_eV"] == 9.5
+    assert "ΔSCF 电离势" in data["report"]
+    assert "Madelung" in data["report"]

@@ -170,6 +170,11 @@ def render(data):
             lines.append("")
             lines.append("未做 Madelung 修正的原始值：IP=%.6f、EA=%.6f、U=%.6f eV。"
                          % tuple(float('nan') if v is None else v for v in raw))
+        if dscf.get("madelung_value_missing"):
+            lines.append("")
+            lines.append("日志只给出立方胞 Madelung 修正标记、没有数值，上表 corrected "
+                         "值因此不可用；raw 值含周期镜像净电荷的静电项，不能直接当作"
+                         "物理电离势/电子亲和。")
         if dscf.get("madelung_sign_unverified"):
             lines.append("")
             lines.append("Madelung 数值已从日志读到，但符号未在真实 5.4.2 日志上确认；"

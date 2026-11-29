@@ -38,7 +38,8 @@ from .resources import check_smj_budget, estimate_smj_resources
 from .spin_partition import molecular_evidence_text, partition_evidence, read_partition
 from .spin_summary import (SPIN_CAVEAT, normalize as normalize_spin,
                            percent as spin_percent, recorded_bs_constraint)
-from .state import STAGE_ORDER, RunLayout, RunState, now_iso
+from .state import (DONE_STATUSES, OPTIONAL_STAGES, STAGE_ORDER, RunLayout,
+                    RunState, now_iso, optional_stages)
 from .verdict import JUDGMENT_SCHEMA, judgment_fingerprint
 
 REPORT_SCHEMA = "smj.report.v1"
@@ -499,6 +500,13 @@ def build_manifest(target: Any, *, run_id: str | None = None,
     saved_backend = ((run_spec or {}).get("config", {}).get("transport") or {}).get("backend")
     backend = getattr(getattr(config, "transport", None), "backend", None) or saved_backend
     state = state or RunState.load(layout.state_path, run=rid, backend=backend)
+    # 可选阶段（ΔSCF）：state.json 里的 extra 标记可能来自更早的版本或已被
+    # 覆盖；report 必须能重新发现它，否则 molecule_dscf 已采集的结果不会进
+    # manifest（dscf 恒为 null）。启用中的与有已完成记录的都算。
+    enabled = optional_stages(config) if config is not None else ()
+    done = tuple(name for name in OPTIONAL_STAGES
+                 if name in state.stages and state.stages[name].status in DONE_STATUSES)
+    state.sync_optional(tuple(dict.fromkeys((*enabled, *done))))
     warnings: list[str] = list(state.warnings)
 
     # 2026-11 P0-1：manifest 绑定 run_spec（配置快照 + 文件哈希）。没有 run_spec

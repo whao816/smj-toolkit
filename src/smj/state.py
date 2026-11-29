@@ -445,7 +445,7 @@ class RunState:
         # 也不能把状态丢掉，否则 report/status 看不到已有结果。
         ordered += [name for name in OPTIONAL_STAGES
                     if name in self.stages and name not in ordered]
-        return {
+        payload = {
             "schema": "smj.state.v1",
             **({"backend": self.backend} if self.backend != "aitranss" else {}),
             "run": self.run,
@@ -455,6 +455,11 @@ class RunState:
             "results": dict(self.results),
             "warnings": list(self.warnings),
         }
+        if self.extra:
+            # 可选阶段开关（molecule_dscf）等运行级标记必须落盘：否则重新
+            # 加载后 state.order 丢掉可选阶段，report/status 看不到已有结果。
+            payload["extra"] = dict(self.extra)
+        return payload
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any], *, run: str = "", path: Path | None = None) -> "RunState":
@@ -468,7 +473,8 @@ class RunState:
                     stages[normalize_stage(name)] = StageState.from_dict(payload)
                 except SmjError:
                     continue
-        known = {"schema", "run", "created_at", "updated_at", "stages", "results", "warnings", "backend"}
+        known = {"schema", "run", "created_at", "updated_at", "stages", "results",
+                 "warnings", "backend", "extra"}
         state = cls(
             run=str(data.get("run") or run),
             backend=str(data.get("backend", "aitranss")),
@@ -479,7 +485,10 @@ class RunState:
             results=dict(data.get("results") or {}),
             warnings=list(data.get("warnings") or []),
         )
-        state.extra = {k: v for k, v in data.items() if k not in known}
+        state.extra = dict(data.get("extra") or {})
+        for key, value in data.items():
+            if key not in known:
+                state.extra.setdefault(key, value)
         return state
 
     @classmethod

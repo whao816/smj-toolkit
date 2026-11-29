@@ -62,7 +62,7 @@ def _run(root, *, collected=True, **dscf):
     return ctx, geometry
 
 
-def _log(energy_eV, *, madelung_eV=None, iterations=7, extra=""):
+def _log(energy_eV, *, madelung_eV=None, iterations=7, extra="", marker_only=False):
     lines = ["Version         : 5.4.2",
              f"scf:   {iterations}  0  0  0  0 {energy_eV:.6f} 0"]
     if extra:
@@ -72,6 +72,9 @@ def _log(energy_eV, *, madelung_eV=None, iterations=7, extra=""):
     if madelung_eV is not None:
         lines.append("madelung: Charged system with SC cell, correction = "
                      f"{madelung_eV:.6f} eV")
+    elif marker_only:
+        # 真实 SIESTA 5.4.2 的形态：只有标记，没有数值。
+        lines.append("madelung: Charged system with SC cell")
     lines.append(">> End of run:   10-JAN-2025")
     return "\n".join(lines) + "\n"
 
@@ -255,6 +258,17 @@ def test_run_state_syncs_optional_stage_and_keeps_history(workdir):
     assert "stages" not in state.extra
 
 
+def test_run_state_round_trip_keeps_optional_stage(workdir):
+    """可选阶段开关必须随 state.json 落盘，否则重新加载后 order 丢掉它。"""
+    from smj.state import RunState
+    state = RunState.load(workdir / "state.json", run="demo", backend="transiesta")
+    state.sync_optional(("molecule_dscf",))
+    state.save()
+    loaded = RunState.load(workdir / "state.json", run="demo", backend="transiesta")
+    assert loaded.order[1] == "molecule_dscf"
+    assert loaded.extra["stages"]["molecule_dscf"] is True
+
+
 def test_normalize_stage_accepts_optional_stage():
     from smj.state import normalize_stage
     assert normalize_stage("molecule_dscf") == "molecule_dscf"
@@ -323,3 +337,26 @@ def test_dscf_collect_requires_madelung_marker_for_charged_states(workdir):
     _simulate(ctx, workdir, geometry, drop_marker="cation")
     with pytest.raises(StageError, match="Madelung"):
         stage.collect(ctx, workdir / stage.name)
+
+
+def test_dscf_collect_keeps_raw_when_log_has_marker_only(workdir):
+    """真实 5.4.2 的 ``madelung:`` 行没有数值：corrected 置空、raw 保留。"""
+    from smj.siesta.dscf import STAGES
+    from smj.siesta.io import sha
+
+    ctx, geometry = _run(workdir)
+    stage = STAGES["molecule_dscf"]
+    d = workdir / stage.name
+    stage.prepare(ctx, d)
+    _simulate(ctx, workdir, geometry)
+    for name, energy in (("cation", -449.1), ("anion", -450.5)):
+        (d / f"{name}.out").write_text(_log(energy, marker_only=True), encoding="ascii")
+    (d / "output.sha256").write_text(
+        "".join(f"{sha(d / p)}  {p}\n" for p in ["input.sha256", *stage.raw]),
+        encoding="ascii")
+    result = stage.collect(ctx, d).results
+    assert result["ip_eV"] is None and result["ea_eV"] is None and result["u_eV"] is None
+    assert result["ip_raw_eV"] == pytest.approx(0.9)
+    assert result["ea_raw_eV"] == pytest.approx(0.5)
+    assert result["madelung_value_missing"] is True
+    assert result["madelung_sign_unverified"] is False

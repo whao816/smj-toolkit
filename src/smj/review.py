@@ -938,8 +938,13 @@ def review_run(target: Any, *, force: bool = True,
         backend = ((snapshot.get("config") or {}).get("transport") or {}).get("backend")
     if backend == "transiesta" or (recorded or {}).get("backend") == "transiesta":
         from .siesta.report import _verdict_reason, evidence
-        from .state import RunState
+        from .state import DONE_STATUSES, OPTIONAL_STAGES, RunState
         state = RunState.load(run_dir / "state.json", run=result.run_id, backend=backend)
+        # 可选阶段（ΔSCF）在 state 里可能只剩阶段记录、extra 标记已丢；
+        # 已完成的记录必须重新进 order，否则 review 看不到 IP/EA。
+        state.sync_optional(tuple(name for name in OPTIONAL_STAGES
+                                  if name in state.stages
+                                  and state.stages[name].status in DONE_STATUSES))
         audit = evidence(run_dir, state, cfg)
         result.siesta = {"physics_verdict": audit["physics_verdict"],
                          "engineering_passed": not audit["issues"], "stages": audit["stages"],

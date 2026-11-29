@@ -41,12 +41,31 @@
   `siesta.dscf` 字段带同一份数据；**不改变** `physics_verdict`——这是气相垂直量，
   不是器件里的充电能。
 
+### 真实 5.4.2 实测后的修正（2026-11-29，gpu1 水二聚体探针）
+
+- **Madelung 行只有标记、没有数值**：SIESTA 5.4.2 的
+  `madelung: Charged system with SC cell` 只说明做了立方胞修正，日志里不给修正值。
+  因此 `ip/ea/u`（corrected）在这种日志下为 `null`，`dscf.json` 记
+  `madelung_value_missing: true`，report 明确写出「corrected 值不可用；raw 值含
+  周期镜像净电荷的静电项，不能直接当作物理电离势/电子亲和」。实测探针
+  （H₂O₂，22.075 Å 胞）：raw IP=10.0571、raw EA=−3.6977 eV，negative EA 即该项所致。
+- **可选阶段开关必须落盘**：`RunState.to_dict()` 之前不写 `extra`，
+  `sync_optional()` 写的 `extra["stages"]["molecule_dscf"] = true` 重新加载后丢失，
+  `state.order` 少一个阶段。现在 `extra` 非空即随 state.json 保存，旧文件里
+  未知顶层键仍并入 `extra`（向后兼容）。
+- **report/review 重新发现可选阶段**：即使 `extra` 标记缺失，只要
+  `molecule_dscf` 有已采集记录，`smj report`/`smj review` 也会把它放回 `order`
+  并渲染 ΔSCF 小节（否则 manifest 的 `dscf` 恒为 `null`）。
+
 ### 测试
 
-- 新增 `tests/test_siesta_contacts.py`（11 例）与 `tests/test_siesta_dscf.py`（17 例）；
+- 新增 `tests/test_siesta_contacts.py`（11 例）与 `tests/test_siesta_dscf.py`（19 例）；
   覆盖 plan 展开/镜像/上限/footprint、compare 的 migrated 与协议指纹、能量三格式与
-  解析失败、多重度规则、`state.order`/`stage_range` 开关、prepare 产物与 collect 的
-  拒绝路径（几何漂移、缺 Madelung 标记）。
+  解析失败、多重度规则、`state.order`/`stage_range` 开关、`state.json` 往返保留
+  可选阶段、prepare 产物与 collect 的拒绝路径（几何漂移、缺 Madelung 标记、
+  只给标记不给数值时保留 raw）。
+- `tests/test_siesta_report.py` 新增「`extra` 标记丢失时 report 仍能发现已采集的
+  `molecule_dscf`」回归用例。
 
 ## 0.3.0 (2026-11-29)
 

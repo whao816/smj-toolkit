@@ -13,7 +13,6 @@
 
 from __future__ import annotations
 
-import math
 import re
 import shutil
 from pathlib import Path
@@ -294,6 +293,8 @@ class MoleculeDscf(SiestaStage):
             "ip_raw_eV": ip_raw, "ea_raw_eV": ea_raw, "u_raw_eV": ip_raw - ea_raw,
             "madelung_sign_unverified": any(
                 states[name]["madelung_eV"] is not None for name in ("cation", "anion")),
+            "madelung_value_missing": any(
+                states[name]["madelung_eV"] is None for name in ("cation", "anion")),
             "madelung_note": MADELUNG_NOTE,
             "scope": "气相垂直 IP/EA（单点、同一立方超胞），不是器件里的充电能",
             "protocol": {
@@ -310,12 +311,18 @@ class MoleculeDscf(SiestaStage):
             "files": inputs | outputs,
             "attempt": protocol["attempt"],
         }
-        notes = ["ΔSCF IP=%.4f eV（raw %.4f）、EA=%.4f eV（raw %.4f）"
-                 % (ip if ip is not None else math.nan, ip_raw,
-                    ea if ea is not None else math.nan, ea_raw)]
+        if ip is None:
+            notes = ["ΔSCF raw IP=%.4f eV、EA=%.4f eV（日志未给出 Madelung 数值，"
+                     "corrected 值不可用）" % (ip_raw, ea_raw)]
+        else:
+            notes = ["ΔSCF IP=%.4f eV（raw %.4f）、EA=%.4f eV（raw %.4f）"
+                     % (ip, ip_raw, ea, ea_raw)]
         if result["madelung_sign_unverified"]:
             notes.append("Madelung 数值已记录但符号未在真实日志上确认：ip/ea/u 是 "
                          "corrected，ip_raw/ea_raw/u_raw 是未修正值")
+        if result["madelung_value_missing"]:
+            notes.append("SIESTA 5.4.2 的 madelung: 行只有标记没有数值；raw IP/EA 含"
+                         "周期镜像净电荷的静电项，不能直接当物理电离势/电子亲和")
         collected = self.finish(ctx, stage_dir, result, "dscf.json")
         collected.notes.extend(notes)
         return collected
