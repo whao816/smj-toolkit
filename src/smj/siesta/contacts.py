@@ -143,6 +143,39 @@ def _mirror(config: dict) -> None:
         contact["right"] = json.loads(json.dumps(left))
 
 
+def _normalize_sites(config: dict) -> None:
+    """非 flat motif 的位点由几何固定，覆盖基线配置里遗留的 site。
+
+    基线配置常写着 ``contact.left.site: top``（真实 bpy 配置就是这样）；只换
+    motif 时 adatom 会带着 ``site: top`` 进 prepare，直到 junction_relax 才报
+    ``adatom contact requires local site apex``——在计划阶段就改掉。
+    """
+    siesta = config.get("siesta")
+    contact = siesta.get("contact") if isinstance(siesta, dict) else None
+    if not isinstance(contact, dict):
+        return
+    for entry in contact.values():
+        if not isinstance(entry, dict):
+            continue
+        motif = entry.get("motif")
+        if not isinstance(motif, str):
+            continue
+        fixed = FIXED_SITES.get(motif)
+        if fixed is not None:
+            entry["site"] = fixed
+        elif motif == "flat" and entry.get("site") not in FLAT_SITES:
+            entry["site"] = "top"
+
+
+def _compose(*hooks):
+    """按顺序执行 mutate 钩子；``build_plan`` 只接受单个 mutate。"""
+    def run(config: dict) -> None:
+        for hook in hooks:
+            if hook is not None:
+                hook(config)
+    return run
+
+
 def build_contact_plan(config_path: Path, *, motifs: list[str], heights: list[float],
                        sites: list[str] | None = None, side: str = "both",
                        out_dir: Path, max_variants: int = DEFAULT_MAX_VARIANTS) -> dict:
@@ -186,7 +219,7 @@ def build_contact_plan(config_path: Path, *, motifs: list[str], heights: list[fl
             "计划里有 %d 个变体，超过上限 %d；每个变体是一次完整六阶段链"
             "（含集群作业）。先缩小 --motif/--height/--site，或用 --max-variants "
             "显式提高上限" % (count, max_variants))
-    mutate = _mirror if side == "both" else None
+    mutate = _compose(_normalize_sites, _mirror if side == "both" else None)
     plan = build_plan(Path(config_path), axes, Path(out_dir), mutate=mutate)
     plan["study"] = {"kind": "contacts", "side": side, "motifs": motifs,
                      "heights": heights, "sites": sites,

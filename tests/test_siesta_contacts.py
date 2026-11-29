@@ -86,6 +86,23 @@ def test_plan_flat_site_axis_and_one_side_only(workdir):
         plan["variants"][0]["config"]["siesta"].get("contact") or {})
 
 
+def test_plan_normalizes_site_for_non_flat_motifs(workdir):
+    """基线遗留 site: top 不能带进 adatom——真实 run 就是这样在 junction_relax 才炸。"""
+    import yaml
+
+    base = _baseline(workdir, extra="  contact:\n    left:\n      site: top\n")
+    plan = build_contact_plan(base, motifs=["flat", "adatom"], heights=[2.35],
+                              out_dir=workdir / "scan")
+    manifest = write_contact_plan(plan)
+    sites = {}
+    for variant in json.loads(manifest.read_text(encoding="utf-8"))["variants"]:
+        config = yaml.safe_load(Path(variant["config"]).read_text(encoding="utf-8"))
+        contact = config["siesta"]["contact"]
+        sites[variant["values"]["siesta.contact.left.motif"]] = (
+            contact["left"]["site"], contact["right"]["site"])
+    assert sites == {"flat": ("top", "top"), "adatom": ("apex", "apex")}
+
+
 def test_plan_enforces_variant_cap(workdir):
     base = _baseline(workdir)
     with pytest.raises(ScanError, match="超过上限 2"):
