@@ -49,7 +49,7 @@ def evidence(run_dir, state, config=None):
     layout = RunLayout(run_dir)
     issues = {}
     detail = {}
-    contacts = scf = result = None
+    contacts = scf = result = dscf = None
     for name in state.order:
         stage, record = get_stage(name), state.stage(name)
         detail[name] = {"status": record.status, "job_id": record.job_id, "error": record.error,
@@ -70,7 +70,11 @@ def evidence(run_dir, state, config=None):
             if not set(stage.outputs).issubset(paths):
                 raise StageError("标准产物缺少采集摘要")
             check_outputs(layout, name, record)
-            if name == "siesta_junction_relax":
+            if name == "molecule_dscf":
+                dscf = read_json(paths["dscf.json"])
+                if dscf.get("schema") != "smj.siesta-dscf.v1":
+                    raise StageError("ΔSCF 结果 schema 不受支持")
+            elif name == "siesta_junction_relax":
                 contacts = read_json(paths["contacts.json"])
                 if contacts.get("passed") is not True:
                     raise StageError("最终接触或电极匹配未通过")
@@ -91,7 +95,7 @@ def evidence(run_dir, state, config=None):
     except (StageError, OSError, ValueError) as exc:
         issues["kconv"] = str(exc)
     return {"stages": detail, "issues": issues, "contacts": contacts, "scf": scf,
-            "transport": result, "kconv": kconv,
+            "transport": result, "dscf": dscf, "kconv": kconv,
             "physics_verdict": _physics_verdict(scf, kconv)}
 
 
@@ -105,7 +109,8 @@ def manifest(run_dir, state, config, rid, spec, run_spec, provenance, include_ch
             "provenance": provenance, "state": {"stages": state.statuses(), "is_done": not issues,
                                                 "first_incomplete": next(iter(issues), None)},
             "stages": audit["stages"], "stage_issues": issues, "contacts": audit["contacts"],
-            "scf": audit["scf"], "transport": audit["transport"], "kconv": audit["kconv"],
+            "scf": audit["scf"], "transport": audit["transport"], "dscf": audit["dscf"],
+            "kconv": audit["kconv"],
             "warnings": warnings, "verdict": verdict if include_checks else None}
 
 
@@ -144,6 +149,31 @@ def render(data):
             values = [contact.get(k, "—") for k in ("motif", "initial_site", "final_site",
                                                      "anchor_id", "coordination")]
             lines.append("| " + " | ".join(map(str, [side, *values])) + " |")
+    dscf = data.get("dscf")
+    if dscf:
+        lines.extend(["", "## ΔSCF 电离势 / 电子亲和（气相垂直）", "",
+                      "单点计算，几何取 `molecule_opt/opt.xyz`；这是气相垂直量，"
+                      "不是器件里的充电能。", "",
+                      "| 量 | eV |", "|---|---:|"])
+        for key, label in (("ip_eV", "IP"), ("ea_eV", "EA"), ("u_eV", "U = IP − EA")):
+            value = dscf.get(key)
+            lines.append(f"| {label} | {'—' if value is None else f'{value:.6f}'} |")
+        lines.extend(["", "| 态 | 电荷 | 多重度 | 总能 (eV) | SCF 迭代 |", "|---|---:|---:|---:|---:|"])
+        for name in ("neutral", "cation", "anion"):
+            state = (dscf.get("states") or {}).get(name) or {}
+            energy = state.get("energy_eV")
+            lines.append(f"| {name} | {state.get('charge', '—')} | {state.get('multiplicity', '—')} | "
+                         f"{'—' if energy is None else f'{energy:.6f}'} | "
+                         f"{state.get('scf_iterations', '—')} |")
+        raw = dscf.get("ip_raw_eV"), dscf.get("ea_raw_eV"), dscf.get("u_raw_eV")
+        if any(value is not None for value in raw):
+            lines.append("")
+            lines.append("未做 Madelung 修正的原始值：IP=%.6f、EA=%.6f、U=%.6f eV。"
+                         % tuple(float('nan') if v is None else v for v in raw))
+        if dscf.get("madelung_sign_unverified"):
+            lines.append("")
+            lines.append("Madelung 数值已从日志读到，但符号未在真实 5.4.2 日志上确认；"
+                         "上表是 corrected 值，原始值见上一行。")
     scf = data.get("scf")
     if scf:
         lines.extend(["", f"开放边界 SCF 电荷偏差为 {scf.get('charge_deviation_e', '—')} e。"

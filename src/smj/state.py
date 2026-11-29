@@ -54,10 +54,36 @@ STAGE_ORDER: tuple[str, ...] = (
 SIESTA_STAGE_ORDER = ("molecule_opt", "siesta_electrode", "siesta_junction_relax",
                       "transiesta_scf", "tbtrans_te", "junction_analyze")
 
+#: 2026-11-29：可选阶段（配置开关控制是否进链）。值 = 插在哪个阶段之后。
+#: 与热导链不同，它一旦启用就是电子链的一部分：``plan``/``status``/``run``
+#: 都按真实位置展示，``--from/--to`` 可以落在它上面。
+OPTIONAL_STAGES: dict[str, str] = {"molecule_dscf": "molecule_opt"}
 
-def electronic_stages(backend: str) -> tuple[str, ...]:
+
+def optional_stages(config) -> tuple[str, ...]:
+    """从配置解析本次 run 启用的可选阶段（当前只有 ΔSCF）。
+
+    只读配置，不碰 state：``_state_for`` 与 runner 都调用它，再把结果写进
+    ``state.extra["stages"]``。关闭时返回空元组，行为与 0.3.0 一致。
+    """
+    backend = getattr(getattr(config, "transport", None), "backend", None)
+    if backend != "transiesta":
+        return ()
+    section = (getattr(config, "siesta", None) or {}).get("dscf") or {}
+    if not isinstance(section, dict):
+        return ()
+    return ("molecule_dscf",) if section.get("enabled") else ()
+
+
+def electronic_stages(backend: str, optional=()) -> tuple[str, ...]:
     if backend == "transiesta":
-        return SIESTA_STAGE_ORDER
+        order = list(SIESTA_STAGE_ORDER)
+        for name in optional:
+            anchor = OPTIONAL_STAGES.get(name)
+            if anchor is None or name in order:
+                continue
+            order.insert(order.index(anchor) + 1, name)
+        return tuple(order)
     if backend == "aitranss":
         return STAGE_ORDER
     raise SmjError(f"未知电子输运路线 {backend!r}")
@@ -159,7 +185,8 @@ def normalize_stage(name: str) -> str:
         raise SmjError("阶段名不能为空")
     key = str(name).strip().lower().replace(" ", "_")
     key = re.sub(r"_+", "_", key)
-    if key in STAGE_ORDER or key in SIESTA_STAGE_ORDER or key in LEGACY_STAGES or key in THERMAL_STAGE_ORDER:
+    if (key in STAGE_ORDER or key in SIESTA_STAGE_ORDER or key in LEGACY_STAGES
+            or key in THERMAL_STAGE_ORDER or key in OPTIONAL_STAGES):
         return key
     if key in _ALIASES:
         return _ALIASES[key]
@@ -167,9 +194,9 @@ def normalize_stage(name: str) -> str:
     # electrode_build（具体目录由 RunLayout.stage_dir 回退定位）。
     if re.match(r"^au\d+_build$", key):
         return "electrode_build"
-    raise SmjError("未知阶段 %r；可选: %s（legacy: %s；热导链: %s）"
+    raise SmjError("未知阶段 %r；可选: %s（legacy: %s；热导链: %s；可选阶段: %s）"
                    % (name, ", ".join(STAGE_ORDER), ", ".join(LEGACY_STAGES),
-                      ", ".join(THERMAL_STAGE_ORDER)))
+                      ", ".join(THERMAL_STAGE_ORDER), ", ".join(OPTIONAL_STAGES)))
 
 
 def stage_index(name: str) -> int:
@@ -178,6 +205,11 @@ def stage_index(name: str) -> int:
         raise SmjError(
             "%s 属于热导链，不在电子六阶段链上；请直接 "
             "`smj stage %s --run`（它不参与 --from/--to 区间）"
+            % (normalized, normalized))
+    if normalized in OPTIONAL_STAGES:
+        raise SmjError(
+            "%s 是可选阶段（默认不进链）；请用 `smj stage %s --run` 单独执行，"
+            "或设置 siesta.dscf.enabled: true 后重跑 plan/run"
             % (normalized, normalized))
     if normalized not in STAGE_ORDER:
         raise SmjError("阶段 %s 已从主链路移除（仅兼容旧 run）" % normalized)
@@ -201,9 +233,10 @@ def previous_stage(name: str) -> str | None:
     return STAGE_ORDER[idx - 1] if idx > 0 else None
 
 
-def stage_range(start: str | None = None, end: str | None = None, *, backend: str = "aitranss") -> list[str]:
+def stage_range(start: str | None = None, end: str | None = None, *,
+                backend: str = "aitranss", optional=()) -> list[str]:
     """``--from/--to`` -> 阶段列表（含端点，按执行顺序）。"""
-    order = electronic_stages(backend)
+    order = electronic_stages(backend, optional)
     if backend == "transiesta":
         try:
             lo = order.index(normalize_stage(start)) if start else 0
@@ -307,7 +340,26 @@ class RunState:
 
     @property
     def order(self) -> tuple[str, ...]:
-        return electronic_stages(self.backend)
+        flags = self.extra.get("stages")
+        enabled = tuple(name for name in OPTIONAL_STAGES
+                        if isinstance(flags, dict) and flags.get(name))
+        return electronic_stages(self.backend, enabled)
+
+    def sync_optional(self, optional=()) -> None:
+        """把配置开关同步进 ``state.extra["stages"]``（缺省 = 关闭，零迁移）。"""
+        enabled = tuple(name for name in optional if name in OPTIONAL_STAGES)
+        flags = self.extra.get("stages")
+        if not isinstance(flags, dict):
+            flags = {}
+        for name in OPTIONAL_STAGES:
+            flags.pop(name, None)
+        for name in enabled:
+            flags[name] = True
+            self.stages.setdefault(name, StageState())
+        if flags:
+            self.extra["stages"] = flags
+        else:
+            self.extra.pop("stages", None)
 
     def __post_init__(self) -> None:
         for stage in self.order:
@@ -321,7 +373,9 @@ class RunState:
             # `smj stage au_relax ...` 仍需可读；按需创建 legacy 段，不污染新 run。
             # 2026-11-23：热导链同理——它不参与 STAGE_ORDER/--from/--to，但要能
             # 单独 prepare/collect，所以在第一次被引用时按需建段（D12）。
-            if key in LEGACY_STAGES or key in THERMAL_STAGE_ORDER:
+            # 2026-11-29：可选阶段（ΔSCF）关闭时也允许 `smj stage molecule_dscf`
+            # 单独补跑，同样按需建段。
+            if key in LEGACY_STAGES or key in THERMAL_STAGE_ORDER or key in OPTIONAL_STAGES:
                 self.stages[key] = StageState()
             else:
                 raise KeyError(key)
@@ -387,6 +441,10 @@ class RunState:
         # 热导链按需出现：不参与 stage_range/plan/status 的默认展示，
         # 但 prepare/collect 的状态必须落盘，否则 --submit 会认不出 --prepare(D12)。
         ordered += [name for name in THERMAL_STAGE_ORDER if name in self.stages]
+        # 可选阶段（ΔSCF）：启用时已在 order 里；关闭后若还留有历史产物，
+        # 也不能把状态丢掉，否则 report/status 看不到已有结果。
+        ordered += [name for name in OPTIONAL_STAGES
+                    if name in self.stages and name not in ordered]
         return {
             "schema": "smj.state.v1",
             **({"backend": self.backend} if self.backend != "aitranss" else {}),

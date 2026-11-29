@@ -37,6 +37,7 @@ from .state import (
     RunState,
     normalize_stage,
     now_iso,
+    optional_stages,
     stage_range,
 )
 from .transport import Transport, make_transport
@@ -161,6 +162,9 @@ class StageRunner:
         self.layout.ensure()
         self.state = RunState.load(self.layout.state_path, run=config.name, backend=config.transport.backend)
         self.state.path = self.layout.state_path
+        # 可选阶段（ΔSCF）由配置开关决定是否进链；写进 state.extra 后
+        # plan/status/run/report 看到的都是同一条序列。
+        self.state.sync_optional(optional_stages(config))
 
         self.transport = transport
         self.dry_run = (config.mode == "dry-run") if dry_run is None else bool(dry_run)
@@ -798,7 +802,8 @@ class StageRunner:
             keep_going: bool | None = None,
             force: bool | None = None) -> list[StageOutcome]:
         """按 ``--from/--to`` 链式推进；已 collected 的阶段默认跳过。"""
-        names = stage_range(start, end, backend=self.config.transport.backend)
+        names = stage_range(start, end, backend=self.config.transport.backend,
+                            optional=optional_stages(self.config))
         keep = bool(getattr(self.config.run, "keep_going", False)
                     if keep_going is None else keep_going)
         force = self.force if force is None else bool(force)

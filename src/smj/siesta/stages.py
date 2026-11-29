@@ -71,6 +71,9 @@ def validate_settings(settings):
                 raise ConfigError(f"expected .psf/.psml pseudopotential for {symbol}")
     if opts.get("electrode_reuse") is not None and not isinstance(opts["electrode_reuse"], str):
         raise ConfigError("siesta.electrode_reuse must be a collected electrode directory")
+    if settings.get("dscf") is not None:
+        from .dscf import validate_dscf_settings
+        validate_dscf_settings(settings["dscf"])
 
 
 def pseudo_paths(ctx, elements):

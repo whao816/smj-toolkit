@@ -42,6 +42,11 @@ def stage_protocol(config, name):
         path = config.molecule_xyz()
         settings.update(molecule=asdict(config.molecule), xyz=sha(path) if path and path.is_file() else None,
                         anchors=[config.electrode.left_anchor, config.electrode.right_anchor])
+    elif name == "molecule_dscf":
+        # 三态电荷/多重度与默认多重度规则都取决于 molecule 段，必须进指纹：
+        # 只改 multiplicity 就换了一套电离态的初态。
+        settings.update(dscf=dict(settings.get("dscf") or {}),
+                        molecule=asdict(config.molecule))
     elif name == "siesta_electrode":
         settings["geometry"] = {k: v for k, v in electrode.items()
                                 if k not in ("slab_layers", "movable_layers")}

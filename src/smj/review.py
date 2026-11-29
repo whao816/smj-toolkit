@@ -944,7 +944,7 @@ def review_run(target: Any, *, force: bool = True,
         result.siesta = {"physics_verdict": audit["physics_verdict"],
                          "engineering_passed": not audit["issues"], "stages": audit["stages"],
                          "contacts": audit["contacts"], "transport": audit["transport"],
-                         "kconv": audit.get("kconv")}
+                         "dscf": audit.get("dscf"), "kconv": audit.get("kconv")}
         for name, issue in audit["issues"].items():
             result.add("error", "siesta_stage", f"{name}: {issue}", stage=name)
         verdict = audit["physics_verdict"]

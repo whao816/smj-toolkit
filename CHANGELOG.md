@@ -2,6 +2,52 @@
 
 本项目遵循语义化版本（0.x 阶段：次版本可含不兼容变更；rc 视为发布候选）。
 
+## Unreleased（0.4.0 开发中）
+
+### 新功能：接触构型矩阵（`smj contacts`，SIESTA-only）
+
+- `smj contacts plan --motif flat,adatom --height 2.35,2.5` 把接触构型展开成互相独立的
+  变体配置（每个变体一份 `smj.yaml` + `scan.json`），**只写计划、不提交作业**；
+  执行仍用 `python scripts/scan_convergence.py run <scan.json> --yes`。
+- `--site` 只对 `flat` 有效（top/bridge/fcc/hcp）；`--side both` 时右电极接触整段
+  镜像自左电极；`trimer`/`pyramid` 要求电极 `in_plane` 的 `min(nx,ny) >= 2`，
+  在 plan 阶段就报错；`--max-variants` 防止把一次误输入展开成几十条完整链。
+- `smj contacts compare <scan.json | run...>` 读各 run 的**意图**接触
+  （`siesta_junction_relax/geometry.json`）与**实测**接触
+  （`contacts.json` / `results.json["contacts"]`：final site、配位、migrated），
+  连同 G/G0、E_F、横向 k 与 `upstream_sha256` 协议指纹一起列表；位点迁移（migrated）
+  与协议不一致的行显式标注且不参与分组统计。**不给“最优接触”结论，也不改
+  physics verdict**——接触构型对输运的影响仍需人工判断。
+- `scan` 的纯计算/写盘核心抽到 `smj.scan`（`src/smj/scan.py`），
+  `scripts/scan_convergence.py` 改为薄包装；`axis` 新增 4 段形状
+  `siesta.contact.<side>.<key>`，安装态 `smj contacts` 与脚本行为一致。
+
+### 新功能：可选阶段 `molecule_dscf`（ΔSCF 电离势/电子亲和，SIESTA-only）
+
+- 配置 `siesta.dscf.enabled: true` 后，电子链在 `molecule_opt` 之后插入
+  `molecule_dscf`：同一几何、同一立方超胞、同一基组/网格/XCF 下做中性/阳离子/
+  阴离子三个单点，给出 `IP = E(cat) − E(neu)`、`EA = E(neu) − E(an)`、`U = IP − EA`。
+  默认关闭，关闭时链路与 0.3.0 完全一致；`smj stage molecule_dscf --run` 始终可单独跑。
+- 多重度：中性 `molecule.multiplicity == 1` 时阳/阴缺省为双重态；中性开壳层必须
+  显式给 `siesta.dscf.cation_multiplicity`/`anion_multiplicity`（不猜初态）。
+  电子数与多重度矛盾、`molecule.charge != 0` 都在配置/解析阶段报错。
+- 硬验收：三份日志都过收敛检查、三份总能都解析成功、三个 `.XV` 与 `opt.xyz` 的
+  几何在晶格最小像下一致、带电态日志必须含立方胞 Madelung 修正标记。
+  总能解析兼容 `siesta: E_KS(eV)`、`siesta: Etot = … Ry`、`Total = … eV` 三种格式。
+- `dscf.json`（`smj.siesta-dscf.v1`）记录三态电荷/多重度/总能/SCF 迭代/Madelung；
+  `ip_raw/ea_raw/u_raw` 是未修正值，`ip/ea/u` 是“减去日志 Madelung 数值”的 corrected
+  值，并带 `madelung_sign_unverified`（Madelung 符号未在真实 5.4.2 日志上确认前不静默采信）。
+  `smj report` 增加「ΔSCF 电离势 / 电子亲和（气相垂直）」一节，`smj review` 的
+  `siesta.dscf` 字段带同一份数据；**不改变** `physics_verdict`——这是气相垂直量，
+  不是器件里的充电能。
+
+### 测试
+
+- 新增 `tests/test_siesta_contacts.py`（11 例）与 `tests/test_siesta_dscf.py`（17 例）；
+  覆盖 plan 展开/镜像/上限/footprint、compare 的 migrated 与协议指纹、能量三格式与
+  解析失败、多重度规则、`state.order`/`stage_range` 开关、prepare 产物与 collect 的
+  拒绝路径（几何漂移、缺 Madelung 标记）。
+
 ## 0.3.0 (2026-11-29)
 
 **定版：与 0.3.0rc1 的代码完全一致，未含新功能或行为变更。** 本轮只做版本号定版、

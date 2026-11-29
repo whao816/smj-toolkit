@@ -46,12 +46,14 @@ from .remote import SMJ_STAGE_SCRIPTS
 from .resources import hhmmss
 from .runner import StageOutcome, StageRunner, lazy_stage_getter
 from .state import (
+    OPTIONAL_STAGES,
     REMOTE_STAGES,
     STAGE_ORDER,
     THERMAL_STAGE_ORDER,
     RunLayout,
     RunState,
     normalize_stage,
+    optional_stages,
     stage_range,
 )
 from .transport import make_transport
@@ -238,6 +240,9 @@ def _make_runner(args: argparse.Namespace, config: RunConfig) -> StageRunner:
 def _state_for(config: RunConfig) -> tuple[RunLayout, RunState]:
     layout = RunLayout(config.run_dir)
     state = RunState.load(layout.state_path, run=config.name, backend=config.transport.backend)
+    # 可选阶段（ΔSCF）每次按当前配置同步：旧 state.json 没有标记 = 关闭，
+    # 不产生迁移；打开开关后 plan/status 立刻多出该阶段。
+    state.sync_optional(optional_stages(config))
     return layout, state
 
 
@@ -252,6 +257,10 @@ def _route_getter(config, args):
 
 
 def _fallback_meta(name: str) -> dict[str, Any]:
+    if name in OPTIONAL_STAGES:
+        return {"stage": name, "kind": "slurm", "script": "sub_siesta.sh",
+                "depends": (OPTIONAL_STAGES[name],), "input": "", "outputs": (),
+                "needs_submit": True, "available": False}
     index = STAGE_ORDER.index(name)
     return {
         "stage": name,
@@ -1109,7 +1118,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     config = _load_config(args)
     start = args.from_stage or args.stage
     end = args.to_stage or args.stage
-    names = stage_range(start, end, backend=config.transport.backend)  # 提前校验，避免跑一半才发现区间非法
+    names = stage_range(start, end, backend=config.transport.backend,
+                        optional=optional_stages(config))  # 提前校验，避免跑一半才发现区间非法
 
     keep_going: bool | None = None
     if args.keep_going:

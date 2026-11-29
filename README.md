@@ -722,6 +722,54 @@ python scripts/scan_convergence.py compare scan/scan.json --tolerance 0.05
   `incomplete`，**不把缺结果当 0**。
 - 展宽 σ 属分析侧参数（`smj pdos --sigma`），不需要重跑 SCF/TE，所以不在扫描矩阵里。
 
+### 7.4 接触构型矩阵（`smj contacts`，SIESTA-only）
+
+接触几何是 SIESTA 零偏压路线里最容易“看错”的一环：同一个 motif 在不同锚点上会
+弛豫到不同位点。`smj contacts` 把“换接触构型重跑”变成一个可复现的矩阵 + 只读对照：
+
+```bash
+# 1) 只写计划：每个 motif×height 一个变体目录，不提交任何作业
+smj contacts plan -c smj.yaml --motif flat,adatom --height 2.35,2.5 -o scan/
+# 2) 真跑（必须 --yes；遵守 AGENTS.md「只跑用户点名的计算」）
+python scripts/scan_convergence.py run scan/scan.json --yes
+# 3) 对照：意图接触 vs 实测接触、G/G0、E_F、协议指纹
+smj contacts compare scan/scan.json --out contacts.md
+```
+
+- `--site` 只对 `flat` 有效（top/bridge/fcc/hcp），`trimer`/`pyramid` 的位点由几何固定；
+  `--side both`（默认）把右电极接触整段镜像自左电极，保证两侧同构。
+- `trimer`/`pyramid` 要求电极 `in_plane` 的 `min(nx,ny) >= 2`，在 plan 阶段就报错；
+  `--max-variants`（默认 32）防止一次误输入展开成几十条完整链。
+- `compare` 同时读 `siesta_junction_relax/geometry.json`（意图）与
+  `contacts.json` / `results.json["contacts"]`（实测 final site、配位、`migrated`）。
+  位点迁移与 `upstream_sha256` 协议不一致的行会显式标注，且**不参与分组统计**。
+- 它**不给“最优接触”结论、不改 physics verdict**：接触构型对电导的影响需要结合
+  屏蔽、k 点与实验判断，工具只负责把证据摆齐。
+
+### 7.5 ΔSCF 电离势 / 电子亲和（可选阶段 `molecule_dscf`，SIESTA-only）
+
+默认关闭。打开后电子链在 `molecule_opt` 之后多一个阶段，用同一几何、同一立方超胞、
+同一基组/网格/XCF 做中性、阳离子、阴离子三个单点：
+
+```yaml
+siesta:
+  dscf:
+    enabled: true            # 默认 false：链路与 0.3.0 完全一致
+    cation_multiplicity: 2   # 中性 multiplicity == 1 时可省略（缺省双重态）
+    anion_multiplicity: 2
+```
+
+- `IP = E(cat) − E(neu)`、`EA = E(neu) − E(an)`、`U = IP − EA`，写进
+  `molecule_dscf/dscf.json`（`smj.siesta-dscf.v1`）。
+- 中性开壳层（`molecule.multiplicity != 1`）必须显式给两个离子多重度，工具不猜初态；
+  电子数与多重度矛盾、`molecule.charge != 0` 直接报错。
+- 硬验收：三份日志都收敛、三份总能都解析成功、三个 `.XV` 与 `opt.xyz` 几何在晶格
+  最小像下一致、带电态日志必须含立方胞 Madelung 修正标记。
+- `ip/ea/u` 是减去日志 Madelung 数值后的 corrected 值，`ip_raw/ea_raw/u_raw` 是原始值；
+  Madelung 符号未在真实 5.4.2 日志上确认时结果带 `madelung_sign_unverified: true`。
+- 这是**气相垂直**量，不是器件里的充电能；`smj report` 单列一节，**不改变**
+  `physics_verdict`。`smj stage molecule_dscf --run` 可以单独跑，不必打开开关。
+
 ## 8. 与上游 AgenticDFT 的关系
 
 - **本仓自维护内核**：`src/smj/junction/` 是 junction 内核（含模板），自 0.2.2 起由本仓

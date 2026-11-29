@@ -6,6 +6,8 @@ from ..errors import StageError
 def get_stage(name):
     if name in ("tbtrans_te", "junction_analyze"):
         from .spectrum import STAGES
+    elif name == "molecule_dscf":
+        from .dscf import STAGES
     else:
         from .stages import STAGES
     if name not in STAGES:

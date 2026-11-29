@@ -519,15 +519,16 @@ def _siesta_preflight(result, config, stage, transport, *, elements, check_struc
     from .siesta.geometry import build_device, build_electrode
     from .siesta.stages import pseudo_paths, slurm_directives, validate_settings
     from .stages._helpers import resolve_anchor_indices_atoms
-    from .state import SIESTA_STAGE_ORDER
+    from .state import OPTIONAL_STAGES, SIESTA_STAGE_ORDER
 
-    if stage and stage not in SIESTA_STAGE_ORDER:
+    if stage and stage not in (*SIESTA_STAGE_ORDER, *OPTIONAL_STAGES):
         result.add("error", "siesta_stage_invalid", f"{stage} 不属于 TranSIESTA 输运路线")
         return result
-    needs_mol = stage in (None, "molecule_opt", "siesta_junction_relax", "transiesta_scf")
+    molecule_only = ("molecule_opt", "molecule_dscf")
+    needs_mol = stage is None or stage in (*molecule_only, "siesta_junction_relax", "transiesta_scf")
     atoms = _molecule_check(result, config, elements) if needs_mol else None
     species = {a.element for a in atoms or []} | set(elements or [])
-    if stage not in ("molecule_opt", "tbtrans_te", "junction_analyze"):
+    if stage not in (*molecule_only, "tbtrans_te", "junction_analyze"):
         species.add("Au")
     result.elements = sorted(species)
     ctx = SimpleNamespace(config=config, resolve=config.resolve)
@@ -548,13 +549,13 @@ def _siesta_preflight(result, config, stage, transport, *, elements, check_struc
                 result.add("error", "siesta_pseudos_invalid", str(exc))
     if check_structure and stage not in ("tbtrans_te", "junction_analyze"):
         try:
-            if stage != "molecule_opt":
+            if stage not in molecule_only:
                 lead = build_electrode(config.siesta)
             if atoms:
                 ec = config.electrode
                 anchors = resolve_anchor_indices_atoms(atoms, ec.left_anchor, ec.right_anchor,
                                                       stage="siesta_junction_relax")
-                if stage == "molecule_opt":
+                if stage in molecule_only:
                     result.add("info", "siesta_geometry_ok", "已核对原始分子和锚点编号", anchors=anchors)
                 else:
                     strip = ec.strip_thiol_h

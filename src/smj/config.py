@@ -1177,7 +1177,7 @@ def load_config(path: str | Path | None = None) -> RunConfig:
         from .siesta.stages import DEFAULTS
         known = set(DEFAULTS) | {"electrode", "contact", "pseudopotentials", "basis",
                                  "tbtrans_kgrid", "electrode_reuse", "device_mixing_weight",
-                                 "reuse_relax_from", "reuse_scf_from"}
+                                 "reuse_relax_from", "reuse_scf_from", "dscf"}
         unknown = config.siesta.keys() - known
         if unknown:
             raise ConfigError(f"未知 siesta 配置字段: {', '.join(sorted(unknown))}")
