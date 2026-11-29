@@ -811,6 +811,61 @@ def cmd_siesta_kconv(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_contacts_plan(args: argparse.Namespace) -> int:
+    """接触矩阵：只写计划，不提交任何作业。"""
+    from .siesta.contacts import (build_contact_plan, parse_heights, parse_motifs,
+                                 parse_sites, render_plan, write_contact_plan)
+
+    try:
+        plan = build_contact_plan(
+            Path(args.config), motifs=parse_motifs(args.motif),
+            heights=parse_heights(args.height),
+            sites=parse_sites(args.site) if args.site else None,
+            side=args.side, out_dir=Path(args.out), max_variants=args.max_variants)
+        manifest = write_contact_plan(plan)
+    except (OSError, ValueError) as exc:
+        print("错误: %s" % exc, file=sys.stderr)
+        return EXIT_FAILED
+    if args.json:
+        _emit_json({"ok": True, "manifest": str(manifest), "study": plan["study"],
+                    "axes": plan["axes"],
+                    "variants": [{"index": v["index"], "name": v["name"],
+                                  "values": v["values"], "config": v["config"]["run"]["dir"],
+                                  "run_dir": v["run_dir"]} for v in plan["variants"]]})
+    else:
+        print(render_plan(plan, manifest))
+    return EXIT_OK
+
+
+def cmd_contacts_compare(args: argparse.Namespace) -> int:
+    """只读对照：intended vs achieved 接触状态 + 电导 + 协议指纹。"""
+    from .siesta.contacts import compare_runs, gather, render_compare
+
+    try:
+        records = gather([Path(item) for item in args.paths])
+        result = compare_runs(records)
+    except (OSError, ValueError) as exc:
+        print("错误: %s" % exc, file=sys.stderr)
+        return EXIT_FAILED
+    markdown = render_compare(result)
+    if args.out:
+        target = Path(args.out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(markdown + "\n", encoding="utf-8", newline="\n")
+        print("已写 %s（%d 个 run）" % (target, len(records)))
+    if args.json_out:
+        target = Path(args.json_out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(_jsonable(result), ensure_ascii=False, indent=2) + "\n",
+                          encoding="utf-8", newline="\n")
+        print("已写 %s" % target)
+    if args.json:
+        _emit_json(result)
+    elif not args.out:
+        print(markdown)
+    return EXIT_OK
+
+
 def _cmd_thermal_sensitivity(args, config, runner) -> int:
     """扫 η 与能量步长：回答"这个数有多依赖正则化参数"。
 
@@ -2110,6 +2165,48 @@ def build_parser() -> argparse.ArgumentParser:
     kconv_cmd.add_argument("--strict", action="store_true",
                            help="未通过容差时返回非零退出码")
     kconv_cmd.set_defaults(handler=cmd_siesta_kconv)
+
+    contacts = subparsers.add_parser(
+        "contacts", help="接触构型：规划合法矩阵（不提交）/ 对照已跑的 run",
+        description=("plan 只写变体配置与 scan.json，**不提交任何作业**；"
+                     "compare 只读各 run 的 intended/achieved 接触状态与电导。"
+                     "位点迁移（migrated）与协议指纹不一致都会显式标注，"
+                     "不给“最优接触”结论，也不改 physics verdict。"))
+    contact_subs = contacts.add_subparsers(dest="contacts_command", required=True,
+                                           metavar="ACTION")
+    contact_plan = contact_subs.add_parser(
+        "plan", help="展开合法的接触矩阵（只写计划）",
+        description=("把 motif×height（flat 还可加 site）展开成互相独立的变体配置；"
+                     "--side both 时右电极接触整段复制自左电极。trimer/pyramid 要求"
+                     "电极 in_plane 的 min(nx, ny) >= 2，--site 只对 flat 有效。"))
+    _add_common(contact_plan)
+    contact_plan.add_argument("--motif", required=True, metavar="M1,M2",
+                              help="接触 motif：flat/adatom/trimer/pyramid")
+    contact_plan.add_argument("--height", required=True, metavar="H1,H2",
+                              help="锚点高度（Å），逗号分隔")
+    contact_plan.add_argument("--site", default=None, metavar="S1,S2",
+                              help="仅 flat 有效：top/bridge/fcc/hcp（缺省 top）")
+    contact_plan.add_argument("--side", choices=("left", "right", "both"), default="both",
+                              help="改哪一侧（默认 both：右电极镜像左电极）")
+    contact_plan.add_argument("-o", "--out", default="scan", metavar="DIR",
+                              help="输出目录（默认 scan/）")
+    contact_plan.add_argument("--max-variants", type=int, default=32, metavar="N",
+                              help="变体上限（默认 32；每个变体是一次完整链）")
+    contact_plan.set_defaults(handler=cmd_contacts_plan)
+
+    contact_compare = contact_subs.add_parser(
+        "compare", help="对照多个 run 的接触状态与电导（只读）",
+        description=("读 scan.json 或 run 目录，输出 intended/achieved 接触状态、"
+                     "G/G0、E_F 与协议指纹。migrated 与 protocol-differs 的行"
+                     "不参与分组统计。"))
+    _add_common(contact_compare, with_config=False)
+    contact_compare.add_argument("paths", nargs="+", metavar="PATH",
+                                 help="scan.json 或 run 目录")
+    contact_compare.add_argument("--out", metavar="FILE", default=None,
+                                 help="把 markdown 表写到文件（默认打印到 stdout）")
+    contact_compare.add_argument("--json-out", metavar="FILE", default=None,
+                                 help="把对照结果写到 JSON")
+    contact_compare.set_defaults(handler=cmd_contacts_compare)
 
     return parser
 
