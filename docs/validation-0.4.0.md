@@ -70,10 +70,36 @@
 共同设置：Au(111) 3×3、6 principal layers、`slab_layers 8`、`movable_layers 1`；
 k 网格 3×3×12（电极）/ 3×3×1（器件 SCF）/ 5×5×1（TBtrans）；两条链并行提交。
 
-状态：**运行中**（2026-11-29 16:52 提交，molecule_opt 作业 26979 / 26980）。
-预计每条约 17–18 h（结弛豫 ~8 h + TranSIESTA SCF ~1.7 h + TBtrans ~8 h）。
-完成后在本节补：各阶段墙钟、intended/achieved 接触（final_site、migrated）、
-G/G0 与 E_F、协议指纹是否一致，以及 `smj contacts compare` 的实际输出。
+状态（2026-11-30）：**flat 已进入 TBtrans，adatom 中止**。
+
+flat（v001）阶段墙钟与接触状态：
+
+| 阶段 | 作业 | 墙钟 | 结果 |
+|---|---|---:|---|
+| molecule_opt | 26979 | 21 min | 20 原子，立方胞 27.108 Å |
+| siesta_electrode | 26981 | 6 min | Au(111) 3×3、6 principal layers，HSX `b7fb4142…` |
+| siesta_junction_relax | 26983 | 7 h 52 min（78 步） | max force 0.015574 eV/Å，SCF 11 次收敛 |
+| transiesta_scf | 26985 | 1 h 06 min | 开边界 SCF collected |
+| tbtrans_te | 26986 | 运行中 | — |
+
+弛豫后 `inspect_device`：左右均 flat/top、coordination 1、锚点–表面距离 2.35028 Å，
+`migrated=false`（无位点迁移）。首次回取因远端最后一行 `output.sha256` 与
+`.dsh_done` 同秒写入而触发「回取缺件」，重跑 `--collect` 即通过（亚秒竞态，非产物缺失）。
+
+adatom（v002）中止，原因如实记录：第 114 个 geom step（14 h 14 min）时
+max force 仍在 **0.47 ↔ 0.15 eV/Å** 间反复振荡（第 50 步曾到 0.098），判据 0.02
+看不到收敛趋势；按 6.9 min/step 推算 200 步需约 23 h，超过该作业 `TimeLimit 20:00:00`
+（无权限 `scontrol update` 延长），到时会被 Slurm 杀掉且 `read_relax` 会拒绝未收敛结果。
+用户决定停止 v002、本轮只报 flat。`siesta_junction_relax` 状态留在 `finished`
+（无采集产物），后续阶段未提交——这是未收敛、不是工具错误。
+
+期间修复的真实 bug：`smj contacts plan` 只改 motif/height，把基线配置里遗留的
+`contact.site: top` 带进 adatom 变体，`_contact` 正确拒绝（`adatom contact requires
+local site apex`）。已在 `src/smj/siesta/contacts.py` 增加 `_normalize_sites`（按 motif
+归一化到 apex/center，flat 非法位点回落 top），并补回归用例（提交 `16d0b2b`）。
+
+完成后在本节补：`smj contacts compare` 的实际输出（flat 一行 + adatom 缺失标记）、
+G/G0 与 E_F、协议指纹；对照结论只覆盖 flat。
 
 注：曾尝试复用 `runs/siesta-flat-pair/bpy-siesta-flat/siesta_electrode`，但该电极的
 `electrode.fdf` 早于 `WriteMullikenPop 1`（0.3.0 加的体相 Mulliken 参考），

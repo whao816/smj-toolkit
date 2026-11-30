@@ -31,6 +31,7 @@ import json
 import os
 import re
 import tempfile
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -523,7 +524,17 @@ class RunState:
                 handle.write(payload)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(tmp_name, target)
+            # Windows 上目标文件可能被杀毒/索引器短暂占用，os.replace 会抛
+            # PermissionError；短暂重试几次，仍失败才向上报。
+            for attempt in range(8):
+                try:
+                    os.replace(tmp_name, target)
+                except PermissionError:
+                    if attempt == 7:
+                        raise
+                    time.sleep(0.05 * (attempt + 1))
+                else:
+                    break
         except BaseException:
             Path(tmp_name).unlink(missing_ok=True)
             raise
