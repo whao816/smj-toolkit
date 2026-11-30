@@ -57,13 +57,35 @@
   `molecule_dscf` 有已采集记录，`smj report`/`smj review` 也会把它放回 `order`
   并渲染 ΔSCF 小节（否则 manifest 的 `dscf` 恒为 `null`）。
 
+### 真实 5.4.2 实测后的修正（2026-11-30，gpu1 bpy 接触矩阵）
+
+- **`smj contacts plan` 的位点归一化**：plan 只改 `motif`/`height` 时会把基线配置里
+  遗留的 `contact.site: top` 带进 adatom/trimer/pyramid 变体，prepare 阶段被
+  `_contact` 正确拒绝（`adatom contact requires local site apex`）。现在每次写变体前
+  按 motif 归一化 site（adatom/pyramid→apex、trimer→center，flat 的非法位点回落 top）。
+- **没有协议信息的 run 不再被误标 `protocol-differs`**：未采集电导的 run 没有协议
+  摘要，旧逻辑把它当成「协议不一致」。现在只有双方都有摘要且不同才标记，表头分别
+  给出「N 个 run 有协议信息」与「另有 M 个 run 尚未采集电导」。
+- **state.json 原子替换在 Windows 上重试**：杀毒/索引器短暂占用目标文件会让
+  `os.replace` 抛 `PermissionError` 并中止整条链（实测中断了 flat 链的 tbtrans 轮询）。
+  现在最多重试 8 次（递增睡眠），仍失败才抛出。
+- **真实结果（flat）**：Au(111) 3×3、`slab_layers 8`、flat/top 2.35 Å，弛豫后
+  `migrated=false`，G/G₀=1.8142033765e-3、G=1.4056614e-7 S、E_F=0.19814 eV，
+  与 0.3.0 同协议值 1.814203377e-3 一致；各阶段墙钟 molecule_opt 21 min、
+  electrode 6 min、junction_relax 7 h 52 min（78 步）、transiesta_scf 1 h 06 min、
+  tbtrans 5 h 16 min。
+- **adatom 变体中止**：第 114 步时 max force 仍在 0.47↔0.15 eV/Å 振荡（判据 0.02），
+  20 h 限额内无法收敛；用户决定停止，状态保留为 `finished`（未采集），
+  对照表按 `partial` 显示、不参与分组。导出几何显示 adatom 已面内偏移约 1.6 Å
+  （atop→hollow），说明该接触在弛豫中发生位点迁移——不是工具错误。
+
 ### 测试
 
-- 新增 `tests/test_siesta_contacts.py`（11 例）与 `tests/test_siesta_dscf.py`（19 例）；
-  覆盖 plan 展开/镜像/上限/footprint、compare 的 migrated 与协议指纹、能量三格式与
-  解析失败、多重度规则、`state.order`/`stage_range` 开关、`state.json` 往返保留
-  可选阶段、prepare 产物与 collect 的拒绝路径（几何漂移、缺 Madelung 标记、
-  只给标记不给数值时保留 raw）。
+- 新增 `tests/test_siesta_contacts.py`（13 例）与 `tests/test_siesta_dscf.py`（19 例）；
+  覆盖 plan 展开/镜像/上限/footprint/非 flat 位点归一化、compare 的 migrated、
+  协议指纹与「缺结果不算协议不一致」、能量三格式与解析失败、多重度规则、
+  `state.order`/`stage_range` 开关、`state.json` 往返保留可选阶段、prepare 产物与
+  collect 的拒绝路径（几何漂移、缺 Madelung 标记、只给标记不给数值时保留 raw）。
 - `tests/test_siesta_report.py` 新增「`extra` 标记丢失时 report 仍能发现已采集的
   `molecule_dscf`」回归用例。
 
