@@ -137,10 +137,11 @@ def test_report_rediscovers_collected_dscf_without_extra_flag(workdir):
     layout = RunLayout(cfg.run_dir)
     directory = layout.ensure_stage("molecule_dscf")
     payload = {
-        "schema": "smj.siesta-dscf.v1",
+        "schema": "smj.siesta-dscf.v2",
         "ip_eV": 9.5, "ea_eV": 2.0, "u_eV": 7.5,
-        "ip_raw_eV": 10.0, "ea_raw_eV": -3.0, "u_raw_eV": 13.0,
-        "madelung_value_missing": True,
+        "ip_uncorrected_eV": 8.6, "ea_uncorrected_eV": 2.9, "u_uncorrected_eV": 5.7,
+        "madelung_applied": True,
+        "warnings": ["EA 为负：阴离子在 DZP 基组下不束缚（缺弥散函数），不是 Madelung 项的问题。"],
         "states": {"neutral": {"charge": 0, "multiplicity": 1,
                                "energy_eV": -927.0, "scf_iterations": 16}},
     }
@@ -154,4 +155,5 @@ def test_report_rediscovers_collected_dscf_without_extra_flag(workdir):
     data = generate_report(cfg, include_checks=True)
     assert data["manifest"]["dscf"]["ip_eV"] == 9.5
     assert "ΔSCF 电离势" in data["report"]
-    assert "Madelung" in data["report"]
+    assert "Emadel" in data["report"]
+    assert "未修正口径" in data["report"]

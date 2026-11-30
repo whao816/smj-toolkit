@@ -141,7 +141,7 @@ siesta:
 2. 三份总能都解析成功（见 3.5）；
 3. 三个 `.XV` 读回的最终几何两两一致（容差 1e-6 Å），cell 相同，且等于 `opt.xyz` 的几何（单点，不该动）；
 4. 带电两份日志必须含 `madelung: Charged system with SC cell`（与 `molecule_opt` 同口径），否则报错；
-5. 若日志打印了 Madelung 修正的数值，逐态记录；无法确定符号时 `dscf.json` 里标 `madelung_sign_unverified: true`，并同时给 raw 与 corrected 两套 IP/EA/U ——**不靠记忆选符号**。
+5. 带电态必须能确定 `Emadel` 的来源：日志 `siesta: Emadel`（eV）→ 被搬出的 `<state>.OUTVARS.yml`（Ry）→ 立方胞解析式；来源记进 `madelung_source`，解析式兜底时写 warning。
 
 ### 3.5 总能量解析（唯一需要实测确认的函数）
 
@@ -153,17 +153,27 @@ siesta:
 
 全都不中 → `StageError("无法解析总能；日志尾部 40 行：…")`。首次集群验证时用真实 5.4.2 日志确认格式，把样本片段加进测试 fixture 和本文档附录；若格式不同，只改这一个函数。
 
+**实测后的口径修正（2026-11-30，核实 5.4.2 源码）**：`Src/madelung.f` 计算
+`Emad = q²·α/(2L)`（Ry），`Src/m_energies.F90` 把它加进 `Etot`——日志里的总能
+**已含** Madelung 项。因此 `ip_eV/ea_eV/u_eV` 直接由这套总能相减得到；
+`ip_uncorrected_eV/...` = 「总能 − Emadel」，只作诊断。`Emadel` 的数值不在
+`madelung:` 行，而在 `siesta: Emadel` 与 `OUTVARS.yml` 里。
+
 ### 3.6 产物与报告
 
-`dscf.json`（schema `smj.siesta-dscf.v1`）：
+`dscf.json`（schema `smj.siesta-dscf.v2`）：
 
 ```
 states: {neutral|cation|anion: {charge, multiplicity, geometry_sha256,
-                              energy_eV, energy_raw_eV, madelung_eV,
-                              scf_iterations, moment_muB, converged}}
-ip_eV, ea_eV, u_eV                    # corrected（若 Madelung 数值可用）
-ip_raw_eV, ea_raw_eV, u_raw_eV        # 未修正
-protocol: {siesta_version, xc, mesh_cutoff_ry, basis, cell_A, vacuum_ang}
+                              energy_eV,              # 已含 Emadel
+                              energy_uncorrected_eV,  # 总能 − Emadel
+                              madelung_eV, madelung_source,
+                              energy_format, scf_iterations, moment_muB, converged}}
+ip_eV, ea_eV, u_eV                              # 由日志总能直接相减
+ip_uncorrected_eV, ea_uncorrected_eV, u_uncorrected_eV
+madelung_applied, madelung_note, warnings, scope
+protocol: {siesta_version, xc, mesh_cutoff_ry, basis, spin, cell_A, vacuum_ang,
+           source_geometry, opt_xyz_sha256}
 ```
 
 - `smj report` / `smj review` 读到 `dscf.json` 时加一节「ΔSCF IP/EA（气相垂直，非器件充电能）」；

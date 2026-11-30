@@ -62,19 +62,19 @@ def _run(root, *, collected=True, **dscf):
     return ctx, geometry
 
 
-def _log(energy_eV, *, madelung_eV=None, iterations=7, extra="", marker_only=False):
+def _log(energy_eV, *, emadel_eV=None, iterations=7, extra="", marker=True):
     lines = ["Version         : 5.4.2",
              f"scf:   {iterations}  0  0  0  0 {energy_eV:.6f} 0"]
     if extra:
         lines.append(extra)
     lines += [f"siesta: E_KS(eV) = {energy_eV:.6f}",
               f"SCF cycle converged after {iterations} iterations"]
-    if madelung_eV is not None:
-        lines.append("madelung: Charged system with SC cell, correction = "
-                     f"{madelung_eV:.6f} eV")
-    elif marker_only:
-        # 真实 SIESTA 5.4.2 的形态：只有标记，没有数值。
+    if marker:
         lines.append("madelung: Charged system with SC cell")
+    if emadel_eV is not None:
+        # 5.4.2 的真实形态：能量分解里打印 siesta: Emadel（eV），已加进 Etot。
+        lines += [f"siesta: Emadel  =         {emadel_eV:.6f}",
+                  f"siesta: Etot    =      {energy_eV:.6f}"]
     lines.append(">> End of run:   10-JAN-2025")
     return "\n".join(lines) + "\n"
 
@@ -100,8 +100,12 @@ def _xv(geometry, *, shift=None, cell=None):
 
 
 def _simulate(ctx, root, geometry, *, neutral=-450.0, cation=-449.1, anion=-450.5,
-              madelung=(0.1, 0.2), drift=None, drop_marker=None):
-    """prepare 之后伪造三个单点的日志与 XV，并写 output.sha256。"""
+              emadel=(0.1, 0.2), drift=None, drop_marker=None, drop_emadel=False):
+    """prepare 之后伪造三个单点的日志与 XV，并写 output.sha256。
+
+    日志里的总能按 5.4.2 的口径**已含** Emadel；``emadel`` 是阳/阴离子的
+    ``siesta: Emadel`` 值（eV）。
+    """
     from smj.siesta.dscf import STAGES
     from smj.siesta.io import sha
 
@@ -109,12 +113,11 @@ def _simulate(ctx, root, geometry, *, neutral=-450.0, cation=-449.1, anion=-450.
     d = root / stage.name
     energies = {"neutral": neutral, "cation": cation, "anion": anion}
     for index, name in enumerate(("neutral", "cation", "anion")):
-        value = None if name == "neutral" else madelung[index - 1]
-        if drop_marker == name:
+        value = None if name == "neutral" else emadel[index - 1]
+        if name != "neutral" and drop_emadel:
             value = None
-            text = _log(energies[name], madelung_eV=None)
-        else:
-            text = _log(energies[name], madelung_eV=value)
+        marker = not (drop_marker == name)
+        text = _log(energies[name], emadel_eV=value, marker=marker)
         if drop_marker == name:
             text = text.replace("madelung: Charged system with SC cell", "madelung: skipped")
         (d / f"{name}.out").write_text(text, encoding="ascii")
@@ -161,14 +164,46 @@ def test_parse_total_energy_error_quotes_log_tail():
         parse_total_energy("line one\nline two\n")
 
 
-def test_parse_madelung_takes_last_value_with_units():
-    from smj.siesta.dscf import RY_EV, parse_madelung
-    log = ("madelung: Charged system with SC cell\n"
-           "madelung: correction 0.05 Ry\n"
-           "madelung: correction 0.100 eV\n")
-    assert parse_madelung(log) == pytest.approx(0.100)
-    assert parse_madelung("madelung: only 0.05 Ry\n") == pytest.approx(0.05 * RY_EV)
-    assert parse_madelung("madelung: Charged system with SC cell\n") is None
+def test_parse_emadel_takes_last_block_in_electronvolts():
+    """``siesta: Emadel`` 是 eV，且能量分解会打印两次，取最后一次。"""
+    from smj.siesta.dscf import parse_emadel
+    log = ("siesta: Emadel  =         0.900000\n"
+           "siesta: Etot    =      -916.000000\n"
+           "siesta: Emadel  =         0.925392\n"
+           "siesta: Etot    =      -916.964824\n")
+    assert parse_emadel(log) == pytest.approx(0.925392)
+    assert parse_emadel("madelung: Charged system with SC cell\n") is None
+
+
+def test_cell_shape_and_warning_detection():
+    from smj.siesta.dscf import cell_shape
+    assert cell_shape("madelung: Charged system with SC cell\n") == "sc"
+    assert cell_shape("madelung: Charged system with BCC cell\n") == "bcc"
+    assert cell_shape("nothing here\n") is None
+
+
+def test_analytic_madelung_matches_siesta_formula():
+    """独立复算必须与 SIESTA ``Emad = q²·5.6745947/(2L)``（Ry）一致。"""
+    from smj.siesta.dscf import BOHR_A, RY_EV, SC_ALPHA, analytic_madelung_eV
+    cell = np.eye(3) * 22.075
+    expected = SC_ALPHA / (2.0 * 22.075 / BOHR_A) * RY_EV
+    assert analytic_madelung_eV(1, cell) == pytest.approx(expected)
+    assert analytic_madelung_eV(-1, cell) == pytest.approx(expected)
+    assert analytic_madelung_eV(1, np.eye(3)) == pytest.approx(
+        SC_ALPHA / (2.0 * 1.0 / BOHR_A) * RY_EV)
+    # 非立方胞不猜：SIESTA 也不会套用这个修正
+    skewed = np.eye(3) * 20.0
+    skewed[2, 2] = 30.0
+    assert analytic_madelung_eV(1, skewed) is None
+
+
+def test_parse_emadel_yaml_reads_ry(workdir):
+    """OUTVARS.yml 的 ``Emadel`` 是 Ry；换算成 eV。"""
+    from smj.siesta.dscf import RY_EV, parse_emadel_yaml
+    path = workdir / "cation.OUTVARS.yml"
+    path.write_text("energies:\n  Emadel:           0.68015089E-01\n", encoding="ascii")
+    assert parse_emadel_yaml(path) == pytest.approx(0.068015089 * RY_EV)
+    assert parse_emadel_yaml(workdir / "missing.yml") is None
 
 
 # --------------------------------------------------------------------------- #
@@ -297,22 +332,25 @@ def test_dscf_prepare_writes_three_single_points(workdir):
     assert "siesta cation.fdf" in script and "siesta anion.fdf" in script
 
 
-def test_dscf_collect_computes_ip_ea_and_corrected_values(workdir):
+def test_dscf_collect_computes_ip_ea_from_corrected_totals(workdir):
+    """日志里的 Etot 已含 Makov–Payne 领头项：IP/EA 直接相减，不再二次减 Emadel。"""
     from smj.siesta.dscf import STAGES
     ctx, geometry = _run(workdir)
     stage = STAGES["molecule_dscf"]
     stage.prepare(ctx, workdir / stage.name)
     _simulate(ctx, workdir, geometry)
     result = stage.collect(ctx, workdir / stage.name).results
-    assert result["schema"] == "smj.siesta-dscf.v1"
-    assert result["ip_raw_eV"] == pytest.approx(0.9)
-    assert result["ea_raw_eV"] == pytest.approx(0.5)
-    assert result["u_raw_eV"] == pytest.approx(0.4)
-    # corrected = E − madelung；阳离子 −449.1−0.1、阴离子 −450.5−0.2
-    assert result["ip_eV"] == pytest.approx(0.8)
-    assert result["ea_eV"] == pytest.approx(0.7)
-    assert result["u_eV"] == pytest.approx(0.1)
-    assert result["madelung_sign_unverified"] is True
+    assert result["schema"] == "smj.siesta-dscf.v2"
+    assert result["ip_eV"] == pytest.approx(0.9)
+    assert result["ea_eV"] == pytest.approx(0.5)
+    assert result["u_eV"] == pytest.approx(0.4)
+    assert result["madelung_applied"] is True
+    # 未修正口径 = 总能减去 SIESTA 已加的 Emadel：−449.2 与 −450.7
+    assert result["ip_uncorrected_eV"] == pytest.approx(0.8)
+    assert result["ea_uncorrected_eV"] == pytest.approx(0.7)
+    assert result["u_uncorrected_eV"] == pytest.approx(0.1)
+    assert result["states"]["cation"]["madelung_eV"] == pytest.approx(0.1)
+    assert result["states"]["cation"]["madelung_source"] == "log"
     assert result["states"]["cation"]["scf_iterations"] == 7
     assert "气相垂直" in result["scope"]
     d = workdir / stage.name
@@ -339,24 +377,37 @@ def test_dscf_collect_requires_madelung_marker_for_charged_states(workdir):
         stage.collect(ctx, workdir / stage.name)
 
 
-def test_dscf_collect_keeps_raw_when_log_has_marker_only(workdir):
-    """真实 5.4.2 的 ``madelung:`` 行没有数值：corrected 置空、raw 保留。"""
-    from smj.siesta.dscf import STAGES
-    from smj.siesta.io import sha
+def test_dscf_collect_falls_back_to_outvars_yaml(workdir):
+    """日志缺 ``siesta: Emadel`` 时读被搬出来的 OUTVARS.yml（Ry → eV）。"""
+    from smj.siesta.dscf import RY_EV, STAGES
+    ctx, geometry = _run(workdir)
+    stage = STAGES["molecule_dscf"]
+    d = workdir / stage.name
+    stage.prepare(ctx, d)
+    _simulate(ctx, workdir, geometry, drop_emadel=True)
+    (d / "cation.OUTVARS.yml").write_text(
+        "energies:\n  Emadel:           0.00734639\n", encoding="ascii")
+    (d / "anion.OUTVARS.yml").write_text(
+        "energies:\n  Emadel:           0.01469278\n", encoding="ascii")
+    result = stage.collect(ctx, d).results
+    assert result["states"]["cation"]["madelung_source"] == "outvars"
+    assert result["states"]["cation"]["madelung_eV"] == pytest.approx(0.00734639 * RY_EV)
+    assert result["madelung_applied"] is True
+
+
+def test_dscf_collect_falls_back_to_analytic_madelung(workdir):
+    """日志与 OUTVARS 都没有数值时，用立方超胞解析式复算并给出 warning。"""
+    from smj.siesta.dscf import SC_ALPHA, STAGES, analytic_madelung_eV
+    import numpy as np
 
     ctx, geometry = _run(workdir)
     stage = STAGES["molecule_dscf"]
     d = workdir / stage.name
     stage.prepare(ctx, d)
-    _simulate(ctx, workdir, geometry)
-    for name, energy in (("cation", -449.1), ("anion", -450.5)):
-        (d / f"{name}.out").write_text(_log(energy, marker_only=True), encoding="ascii")
-    (d / "output.sha256").write_text(
-        "".join(f"{sha(d / p)}  {p}\n" for p in ["input.sha256", *stage.raw]),
-        encoding="ascii")
+    _simulate(ctx, workdir, geometry, drop_emadel=True)
     result = stage.collect(ctx, d).results
-    assert result["ip_eV"] is None and result["ea_eV"] is None and result["u_eV"] is None
-    assert result["ip_raw_eV"] == pytest.approx(0.9)
-    assert result["ea_raw_eV"] == pytest.approx(0.5)
-    assert result["madelung_value_missing"] is True
-    assert result["madelung_sign_unverified"] is False
+    expected = analytic_madelung_eV(1, np.eye(3) * 20.0)
+    assert expected is not None and expected > 0
+    assert result["states"]["cation"]["madelung_source"] == "analytic-sc"
+    assert result["states"]["cation"]["madelung_eV"] == pytest.approx(expected)
+    assert any("独立复算" in w for w in result["warnings"])

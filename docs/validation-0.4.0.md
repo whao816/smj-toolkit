@@ -32,20 +32,28 @@
 | cation | +1 | 2 | −916.9648 | 17 | 1 |
 | anion | −1 | 2 | −923.3242 | 20 | 1 |
 
-`IP_raw = E(cat) − E(neu) = 10.0571 eV`；`EA_raw = E(neu) − E(an) = −3.6977 eV`；
-`U_raw = IP − EA = 13.7548 eV`。三份日志都按 `siesta: E_KS(eV) = …` 格式解析成功。
+`IP = E(cat) − E(neu) = 10.0571 eV`；`EA = E(neu) − E(an) = −3.6977 eV`；
+`U = IP − EA = 13.7548 eV`。三份日志都按 `siesta: E_KS(eV) = …` 格式解析成功；
+带电两份日志各有 `siesta: Emadel  = 0.925392`（eV）。
 
 ### 真实日志的格式事实（已写进代码）
 
-1. **`madelung:` 行只有标记、没有数值。** 带电两份日志各只有一行
-   `madelung: Charged system with SC cell`，不给出修正能量。因此 corrected
-   IP/EA/U 在该版本上无法计算：`dscf.json` 记 `madelung_value_missing: true`，
-   `ip_eV/ea_eV/u_eV` 为 `null`，只保留 raw 值并在 report 中明确说明理由。
-2. **日志同时出现 `siesta: Etot = …`（无单位）与 `siesta: E_KS(eV) = …`。**
+1. **SIESTA 已经把 Madelung 项加进总能。** 核实 5.4.2 源码：`Src/madelung.f`
+   计算 `Emad = q²·α/(2L)`（Ry，立方胞 α=5.6745947，BCC 7.278473、
+   FCC 9.1697536），`Src/m_energies.F90` 把 `Emad` 加进 `Etot`。因此日志里的
+   `siesta: Etot`/`E_KS(eV)` 已经是修正后的值；`IP/EA` 直接相减即可。
+   此前把 `madelung:` 行当作修正值来源、再「减去它」的写法把口径弄反了，
+   结果中的 `*_uncorrected_*` 才是「减去 Emadel 的周期值」（诊断用）。
+2. **`madelung:` 行只有标记、没有数值。** 数值在 `siesta: Emadel`（eV，
+   能量分解会打印两次，取最后一次）和 `OUTVARS.yml` 的 `Emadel:`（Ry）里。
+   `dscf.json` 记 `states.*.madelung_eV` 与 `madelung_source`（`log`/`outvars`/
+   `analytic-sc`）；解析式为兜底，复算时会在 `warnings` 里注明。
+3. **日志同时出现 `siesta: Etot = …`（无单位）与 `siesta: E_KS(eV) = …`。**
    解析器按「最后一条匹配 + 优先级 E_KS > Etot(Ry) > Total(eV)」取到的是
    `E_KS(eV)`；实测三态都走这一条。
-3. **raw EA 为负**是 22 Å 超胞里周期镜像净电荷的静电项所致（量级数 eV），
-   不是物理电子亲和；报告与 `dscf.json` 都带 `scope` 说明「气相垂直、非器件充电能」。
+4. **EA 为负是基组问题，不是 Madelung。** 修正后 EA 仍为 −3.6977 eV：DZP 没有
+   弥散函数，阴离子在气相不束缚。工具把这一条写进 `warnings`，report 用引用块显示；
+   要报 EA 需扩基（如加弥散函数）并复核阴离子收敛态。
 
 ### 期间修复的真实 bug
 
@@ -53,7 +61,9 @@
   `state.order` 少一个阶段 → 现在非空 `extra` 随 state 保存，旧文件兼容。
 - `smj report` / `smj review` 在标记缺失时不认识已采集的 `molecule_dscf`
   （manifest 的 `dscf` 恒为 `null`）→ 现在按「已采集记录」重新发现。
-- collect 在 corrected 值不可用时曾打印 `IP=nan` → 改为原始值 + 缺失说明。
+- 旧实现把 `madelung:` 行当修正值、再对已修正的总能减一次 → 口径反转；
+  已按源码核实改成「总能已含修正、`*_uncorrected_*` 为诊断口径」。
+- collect 在修正值不可用时曾打印 `IP=nan` → 改为明确备注未修正口径是否可用。
 
 ## 接触构型矩阵：bpy flat vs adatom（flat 完成，adatom 中止）
 

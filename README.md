@@ -760,13 +760,18 @@ siesta:
 ```
 
 - `IP = E(cat) − E(neu)`、`EA = E(neu) − E(an)`、`U = IP − EA`，写进
-  `molecule_dscf/dscf.json`（`smj.siesta-dscf.v1`）。
+  `molecule_dscf/dscf.json`（`smj.siesta-dscf.v2`）。
 - 中性开壳层（`molecule.multiplicity != 1`）必须显式给两个离子多重度，工具不猜初态；
   电子数与多重度矛盾、`molecule.charge != 0` 直接报错。
 - 硬验收：三份日志都收敛、三份总能都解析成功、三个 `.XV` 与 `opt.xyz` 几何在晶格
   最小像下一致、带电态日志必须含立方胞 Madelung 修正标记。
-- `ip/ea/u` 是减去日志 Madelung 数值后的 corrected 值，`ip_raw/ea_raw/u_raw` 是原始值；
-  Madelung 符号未在真实 5.4.2 日志上确认时结果带 `madelung_sign_unverified: true`。
+- SIESTA 会把带电立方胞的 Makov–Payne 领头项 `Emadel` **加进总能**（5.4.2：
+  `Emad = q²·α/(2L)`，立方胞 α=5.6745947），所以 `ip/ea/u` 直接由日志总能相减得到；
+  `ip_uncorrected/...` 是「总能 − `Emadel`」的诊断口径。`Emadel` 依次从
+  `siesta: Emadel` 日志行、`<state>.OUTVARS.yml`（Ry→eV）、立方胞解析式复算读取，
+  来源记在 `states.*.madelung_source`。
+- EA 对弥散函数敏感：DZP 类基组常给出 `EA < 0`（阴离子不束缚），结果里会写进
+  `warnings`；要报 EA 请先扩基并复核阴离子收敛态。
 - 这是**气相垂直**量，不是器件里的充电能；`smj report` 单列一节，**不改变**
   `physics_verdict`。`smj stage molecule_dscf --run` 可以单独跑，不必打开开关。
 

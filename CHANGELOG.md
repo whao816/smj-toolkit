@@ -34,21 +34,31 @@
 - 硬验收：三份日志都过收敛检查、三份总能都解析成功、三个 `.XV` 与 `opt.xyz` 的
   几何在晶格最小像下一致、带电态日志必须含立方胞 Madelung 修正标记。
   总能解析兼容 `siesta: E_KS(eV)`、`siesta: Etot = … Ry`、`Total = … eV` 三种格式。
-- `dscf.json`（`smj.siesta-dscf.v1`）记录三态电荷/多重度/总能/SCF 迭代/Madelung；
-  `ip_raw/ea_raw/u_raw` 是未修正值，`ip/ea/u` 是“减去日志 Madelung 数值”的 corrected
-  值，并带 `madelung_sign_unverified`（Madelung 符号未在真实 5.4.2 日志上确认前不静默采信）。
+- `dscf.json`（`smj.siesta-dscf.v2`）记录三态电荷/多重度/总能/SCF 迭代/Madelung 项；
+  SIESTA 会把带电立方胞的 Makov–Payne 领头项 `Emadel` **加进总能**，因此
+  `ip/ea/u` 直接由日志里的总能相减得到；`ip_uncorrected/ea_uncorrected/u_uncorrected`
+  是「总能 − Emadel」的诊断口径。`Emadel` 依次从 `siesta: Emadel` 日志行、被搬出的
+  `<state>.OUTVARS.yml`（Ry→eV）、立方胞解析式复算取得，并在 `states.*.madelung_source`
+  记录来源（`log`/`outvars`/`analytic-sc`）；EA<0 等基组敏感情形写入 `warnings`。
   `smj report` 增加「ΔSCF 电离势 / 电子亲和（气相垂直）」一节，`smj review` 的
   `siesta.dscf` 字段带同一份数据；**不改变** `physics_verdict`——这是气相垂直量，
   不是器件里的充电能。
 
+### Madelung 口径修正（2026-11-30，核实 SIESTA 5.4.2 源码）
+
+- 5.4.2 的 `Src/madelung.f` 计算 `Emad = q²·α/(2L)`（Ry，立方胞 α=5.6745947，
+  BCC 7.278473、FCC 9.1697536），`Src/m_energies.F90` 把 `Emad` 加进 `Etot`。
+  因此日志里的 `siesta: Etot`/`siesta: E_KS(eV)` **已经是修正后的值**；此前
+  `corrected = raw − madelung` 的写法把口径弄反了，得到的是「未修正的周期能量」。
+- 真实日志里 `madelung: Charged system with SC cell` 只有标记，数值在
+  `siesta: Emadel  = 0.925392`（eV，能量分解会打印两次）与 `OUTVARS.yml`
+  的 `Emadel: 0.68015089E-01`（Ry）里。探针（H₂O₂，22.075 Å 胞）：
+  IP=10.0571、EA=−3.6977、U=13.7548 eV；未修正口径 IP=9.1317、EA=−2.7723 eV。
+- EA 为负是 DZP 基组缺弥散函数导致阴离子不束缚，不是 Madelung 项的问题；工具现在
+  会把这一条写进 `warnings`，report 在 ΔSCF 小节下用引用块显示。
+
 ### 真实 5.4.2 实测后的修正（2026-11-29，gpu1 水二聚体探针）
 
-- **Madelung 行只有标记、没有数值**：SIESTA 5.4.2 的
-  `madelung: Charged system with SC cell` 只说明做了立方胞修正，日志里不给修正值。
-  因此 `ip/ea/u`（corrected）在这种日志下为 `null`，`dscf.json` 记
-  `madelung_value_missing: true`，report 明确写出「corrected 值不可用；raw 值含
-  周期镜像净电荷的静电项，不能直接当作物理电离势/电子亲和」。实测探针
-  （H₂O₂，22.075 Å 胞）：raw IP=10.0571、raw EA=−3.6977 eV，negative EA 即该项所致。
 - **可选阶段开关必须落盘**：`RunState.to_dict()` 之前不写 `extra`，
   `sync_optional()` 写的 `extra["stages"]["molecule_dscf"] = true` 重新加载后丢失，
   `state.order` 少一个阶段。现在 `extra` 非空即随 state.json 保存，旧文件里
@@ -81,11 +91,12 @@
 
 ### 测试
 
-- 新增 `tests/test_siesta_contacts.py`（13 例）与 `tests/test_siesta_dscf.py`（19 例）；
+- 新增 `tests/test_siesta_contacts.py`（13 例）与 `tests/test_siesta_dscf.py`（23 例）；
   覆盖 plan 展开/镜像/上限/footprint/非 flat 位点归一化、compare 的 migrated、
-  协议指纹与「缺结果不算协议不一致」、能量三格式与解析失败、多重度规则、
+  协议指纹与「缺结果不算协议不一致」、能量三格式与解析失败、`Emadel` 三种来源
+  （日志 / `OUTVARS.yml` / 解析式复算）与单位换算、多重度规则、
   `state.order`/`stage_range` 开关、`state.json` 往返保留可选阶段、prepare 产物与
-  collect 的拒绝路径（几何漂移、缺 Madelung 标记、只给标记不给数值时保留 raw）。
+  collect 的拒绝路径（几何漂移、缺 Madelung 标记）。
 - `tests/test_siesta_report.py` 新增「`extra` 标记丢失时 report 仍能发现已采集的
   `molecule_dscf`」回归用例。
 

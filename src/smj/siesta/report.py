@@ -72,8 +72,8 @@ def evidence(run_dir, state, config=None):
             check_outputs(layout, name, record)
             if name == "molecule_dscf":
                 dscf = read_json(paths["dscf.json"])
-                if dscf.get("schema") != "smj.siesta-dscf.v1":
-                    raise StageError("ΔSCF 结果 schema 不受支持")
+                if dscf.get("schema") != "smj.siesta-dscf.v2":
+                    raise StageError("ΔSCF 结果 schema 不受支持（需要 smj.siesta-dscf.v2）")
             elif name == "siesta_junction_relax":
                 contacts = read_json(paths["contacts.json"])
                 if contacts.get("passed") is not True:
@@ -153,32 +153,33 @@ def render(data):
     if dscf:
         lines.extend(["", "## ΔSCF 电离势 / 电子亲和（气相垂直）", "",
                       "单点计算，几何取 `molecule_opt/opt.xyz`；这是气相垂直量，"
-                      "不是器件里的充电能。", "",
+                      "不是器件里的充电能。SIESTA 对带电立方胞自动加 Makov–Payne "
+                      "领头项（`Emadel`），下表 IP/EA 用的是已含该修正的总能。", "",
                       "| 量 | eV |", "|---|---:|"])
         for key, label in (("ip_eV", "IP"), ("ea_eV", "EA"), ("u_eV", "U = IP − EA")):
             value = dscf.get(key)
             lines.append(f"| {label} | {'—' if value is None else f'{value:.6f}'} |")
-        lines.extend(["", "| 态 | 电荷 | 多重度 | 总能 (eV) | SCF 迭代 |", "|---|---:|---:|---:|---:|"])
+        lines.extend(["", "| 态 | 电荷 | 多重度 | 总能 (eV) | Emadel (eV) | SCF 迭代 |",
+                      "|---|---:|---:|---:|---:|---:|"])
         for name in ("neutral", "cation", "anion"):
             state = (dscf.get("states") or {}).get(name) or {}
             energy = state.get("energy_eV")
+            emadel = state.get("madelung_eV")
             lines.append(f"| {name} | {state.get('charge', '—')} | {state.get('multiplicity', '—')} | "
                          f"{'—' if energy is None else f'{energy:.6f}'} | "
+                         f"{'—' if emadel is None else f'{emadel:.6f}'} | "
                          f"{state.get('scf_iterations', '—')} |")
-        raw = dscf.get("ip_raw_eV"), dscf.get("ea_raw_eV"), dscf.get("u_raw_eV")
-        if any(value is not None for value in raw):
+        uncorrected = (dscf.get("ip_uncorrected_eV"), dscf.get("ea_uncorrected_eV"),
+                       dscf.get("u_uncorrected_eV"))
+        if any(value is not None for value in uncorrected):
+            def _fmt(value):
+                return "—" if value is None else "%.6f" % value
             lines.append("")
-            lines.append("未做 Madelung 修正的原始值：IP=%.6f、EA=%.6f、U=%.6f eV。"
-                         % tuple(float('nan') if v is None else v for v in raw))
-        if dscf.get("madelung_value_missing"):
-            lines.append("")
-            lines.append("日志只给出立方胞 Madelung 修正标记、没有数值，上表 corrected "
-                         "值因此不可用；raw 值含周期镜像净电荷的静电项，不能直接当作"
-                         "物理电离势/电子亲和。")
-        if dscf.get("madelung_sign_unverified"):
-            lines.append("")
-            lines.append("Madelung 数值已从日志读到，但符号未在真实 5.4.2 日志上确认；"
-                         "上表是 corrected 值，原始值见上一行。")
+            lines.append("未修正口径（总能减去 SIESTA 已加的 Emadel，仅作诊断）："
+                         "IP=%s、EA=%s、U=%s eV。"
+                         % tuple(_fmt(value) for value in uncorrected))
+        for warning in dscf.get("warnings") or []:
+            lines.extend(["", f"> 注意：{warning}"])
     scf = data.get("scf")
     if scf:
         lines.extend(["", f"开放边界 SCF 电荷偏差为 {scf.get('charge_deviation_e', '—')} e。"
