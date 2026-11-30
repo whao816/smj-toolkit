@@ -371,7 +371,10 @@ def compare_runs(records: list[dict]) -> dict:
     rows = []
     for record in records:
         digest = (record.get("protocol") or {}).get("digest")
-        protocol_differs = bool(digests) and digest != majority
+        # 没有采集到电导的 run（status=partial/missing）本来就没有协议信息，
+        # 不能当成"协议不一致"——那会让缺结果的变体看起来像参数被改过。
+        protocol_differs = (digest is not None and majority is not None
+                            and digest != majority)
         migrated = _migrated(record)
         gates = record.get("gates") or {}
         value = gates.get("G_over_G0")
@@ -418,6 +421,7 @@ def compare_runs(records: list[dict]) -> dict:
         "groups": summary,
         "protocol": {"digest": majority,
                      "count": len(set(digests)),
+                     "runs": len(digests),
                      "consistent": len(set(digests)) <= 1},
         "tolerance": DEFAULT_TOL,
         "scope": ("只读对照：不判最优接触，不改 physics_verdict；"
@@ -436,9 +440,17 @@ def render_compare(result: dict) -> str:
     rows = result["rows"]
     lines = ["# 接触构型对照", ""]
     protocol = result["protocol"]
+    total = len(rows)
+    known = protocol.get("runs", total)
     if protocol["consistent"]:
-        lines.append("协议指纹一致（digest %s，%d 个 run）：自旋/展宽/TBtrans k 网格/"
-                     "上游 sha256 相同。" % (protocol["digest"], len(rows)))
+        if not known:
+            lines.append("所有 run 都没有协议信息（尚未采集电导），无法比对协议。")
+        else:
+            extra = ("" if known == total
+                     else "；另有 %d 个 run 尚未采集电导，没有协议信息" % (total - known))
+            lines.append("协议指纹一致（digest %s，%d 个 run 有协议信息）：自旋/展宽/"
+                         "TBtrans k 网格/上游 sha256 相同%s。"
+                         % (protocol["digest"], known, extra))
     else:
         lines.append("协议指纹**不一致**（%d 种）：标有 `protocol-differs` 的行只报数，"
                      "不参与分组统计。" % protocol["count"])

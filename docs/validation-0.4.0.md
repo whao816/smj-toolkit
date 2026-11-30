@@ -55,7 +55,7 @@
   （manifest 的 `dscf` 恒为 `null`）→ 现在按「已采集记录」重新发现。
 - collect 在 corrected 值不可用时曾打印 `IP=nan` → 改为原始值 + 缺失说明。
 
-## 接触构型矩阵：bpy flat vs adatom（进行中）
+## 接触构型矩阵：bpy flat vs adatom（flat 完成，adatom 中止）
 
 目的：`smj contacts plan` 产出的变体在真实链条上跑通，`smj contacts compare`
 能在两个 motif 的实测接触状态下给出可复核的对照表。
@@ -65,12 +65,10 @@
 | 变体 | motif | site | height (Å) |
 |---|---|---|---:|
 | `bpy-contacts-v001-ae43329c8d35` | flat | top | 2.35 |
-| `bpy-contacts-v002-a2a7ac9b1bf3` | adatom | (apex) | 2.35 |
+| `bpy-contacts-v002-a2a7ac9b1bf3` | adatom | apex | 2.35 |
 
 共同设置：Au(111) 3×3、6 principal layers、`slab_layers 8`、`movable_layers 1`；
-k 网格 3×3×12（电极）/ 3×3×1（器件 SCF）/ 5×5×1（TBtrans）；两条链并行提交。
-
-状态（2026-11-30）：**flat 已进入 TBtrans，adatom 中止**。
+k 网格 3×3×12（电极）/ 3×3×1（器件 SCF）/ 3×3×1（TBtrans）；两条链并行提交。
 
 flat（v001）阶段墙钟与接触状态：
 
@@ -80,26 +78,49 @@ flat（v001）阶段墙钟与接触状态：
 | siesta_electrode | 26981 | 6 min | Au(111) 3×3、6 principal layers，HSX `b7fb4142…` |
 | siesta_junction_relax | 26983 | 7 h 52 min（78 步） | max force 0.015574 eV/Å，SCF 11 次收敛 |
 | transiesta_scf | 26985 | 1 h 06 min | 开边界 SCF collected |
-| tbtrans_te | 26986 | 运行中 | — |
+| tbtrans_te | 26986 | 5 h 16 min | `>> End of run 30-NOV-2026 15:02:16` |
+
+最终结果（`junction_analyze/results.json`，T = 300 K，unpolarized）：
+
+| 量 | 值 |
+|---|---:|
+| G/G₀ | 1.8142033765e-3 |
+| G | 1.4056614e-7 S |
+| E_F | 0.19814 eV |
+| 物理判定 | inconclusive（SIESTA 链不产出 ZT/热导，判据族未覆盖） |
 
 弛豫后 `inspect_device`：左右均 flat/top、coordination 1、锚点–表面距离 2.35028 Å，
-`migrated=false`（无位点迁移）。首次回取因远端最后一行 `output.sha256` 与
-`.dsh_done` 同秒写入而触发「回取缺件」，重跑 `--collect` 即通过（亚秒竞态，非产物缺失）。
+`migrated=false`（无位点迁移）。协议指纹 `ea045da79170`（自旋/展宽/TBtrans k 网格/
+上游 sha256 相同）。该 G/G₀ 与 0.3.0 的 bpy flat 3×3 值 1.814203377e-3 在实际精度内
+一致——同协议同收敛几何的复现性数据点，不是同一批产物。
+
+首次回取因远端最后一行 `output.sha256` 与 `.dsh_done` 同秒写入而触发「回取缺件」，
+重跑 `--collect` 即通过（亚秒竞态，非产物缺失）。
 
 adatom（v002）中止，原因如实记录：第 114 个 geom step（14 h 14 min）时
 max force 仍在 **0.47 ↔ 0.15 eV/Å** 间反复振荡（第 50 步曾到 0.098），判据 0.02
 看不到收敛趋势；按 6.9 min/step 推算 200 步需约 23 h，超过该作业 `TimeLimit 20:00:00`
 （无权限 `scontrol update` 延长），到时会被 Slurm 杀掉且 `read_relax` 会拒绝未收敛结果。
 用户决定停止 v002、本轮只报 flat。`siesta_junction_relax` 状态留在 `finished`
-（无采集产物），后续阶段未提交——这是未收敛、不是工具错误。
+（无采集产物），后续阶段未提交——这是未收敛、不是工具错误。被取消时最后一步的
+几何（第 126 步）已导出为 `runs/contacts-probe/bpy-contacts-v002-junction-last.{xyz,vasp}`，
+特征：adatom 在面内已偏离 atop 约 1.6 Å（滑向 hollow）、N–adatom 2.267/2.271 Å，
+说明该接触在弛豫中发生了位点迁移。
 
-期间修复的真实 bug：`smj contacts plan` 只改 motif/height，把基线配置里遗留的
-`contact.site: top` 带进 adatom 变体，`_contact` 正确拒绝（`adatom contact requires
-local site apex`）。已在 `src/smj/siesta/contacts.py` 增加 `_normalize_sites`（按 motif
-归一化到 apex/center，flat 非法位点回落 top），并补回归用例（提交 `16d0b2b`）。
+`smj contacts compare` 实际输出（`runs/contacts-probe/scan/scan.json`）：
 
-完成后在本节补：`smj contacts compare` 的实际输出（flat 一行 + adatom 缺失标记）、
-G/G0 与 E_F、协议指纹；对照结论只覆盖 flat。
+- 协议：1 个 run 有协议信息（digest `ea045da79170`），另 1 个尚未采集电导；
+  adatom 行显示 `partial`，G/G0 与 E_F 为 `—`，不参与分组统计。
+- 分组：`flat` 1 个 run，中位数 = 最小 = 最大 = 1.8142033765e-3。
+- 工具按设计**不判最优接触、不改 physics_verdict**；因此本轮对照结论只覆盖 flat。
+
+期间修复的真实 bug：
+1. `smj contacts plan` 只改 motif/height，把基线配置里遗留的 `contact.site: top`
+   带进 adatom 变体，`_contact` 正确拒绝（`adatom contact requires local site apex`）。
+   已在 `src/smj/siesta/contacts.py` 增加 `_normalize_sites`（按 motif 归一化到
+   apex/center，flat 非法位点回落 top），并补回归用例（提交 `16d0b2b`）。
+2. 未采集电导的 run 被误标成 `protocol-differs`（没有协议信息 ≠ 协议不一致），
+   已改为只有存在协议且与多数摘要不同才标记，协议摘要也区分「有几个 run 有协议信息」。
 
 注：曾尝试复用 `runs/siesta-flat-pair/bpy-siesta-flat/siesta_electrode`，但该电极的
 `electrode.fdf` 早于 `WriteMullikenPop 1`（0.3.0 加的体相 Mulliken 参考），

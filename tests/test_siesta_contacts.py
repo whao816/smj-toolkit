@@ -179,6 +179,26 @@ def test_compare_flags_migration_and_protocol_difference(workdir):
     assert "不判最优接触" in text
 
 
+def test_compare_does_not_flag_missing_results_as_protocol_mismatch(workdir):
+    """未跑完的变体没有协议信息，应显示缺失，而不是"协议不一致"。"""
+    ok = collect_run(_run(workdir, "flat-top"))
+    empty = workdir / "adatom-unfinished"
+    (empty / "siesta_junction_relax").mkdir(parents=True)
+    (empty / "siesta_junction_relax" / "geometry.json").write_text(
+        json.dumps({"contacts": {"left": {"motif": "adatom", "site": "apex",
+                                          "height_A": 2.35, "anchor_id": 1}}}),
+        encoding="utf-8")
+    partial = collect_run(empty)
+    assert partial["status"] == "partial"
+
+    result = compare_runs([ok, partial])
+    by_name = {row["run"]: row for row in result["rows"]}
+    assert by_name["adatom-unfinished"]["protocol_differs"] is False
+    assert by_name["adatom-unfinished"]["eligible"] is False
+    text = render_compare(result)
+    assert "protocol-differs" not in text
+
+
 def test_compare_rejects_empty_input():
     with pytest.raises(ScanError):
         compare_runs([])
