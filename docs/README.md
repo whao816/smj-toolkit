@@ -2,7 +2,8 @@
 
 ## 当前参考
 
-- [0.4.0 验证记录（进行中）](validation-0.4.0.md) —— ΔSCF 在 gpu1 的真实探针（H₂O₂，作业 26978）与 5.4.2 日志格式事实（madelung 行只有标记、Etot 无单位）、接触矩阵 flat/adatom 的进行中记录
+- [0.4.0 验证记录](validation-0.4.0.md) —— ΔSCF 在 gpu1 的真实探针（H₂O₂，作业 26978）与 5.4.2 的 Madelung 口径（Emadel 已进总能）、bpy flat 接触矩阵真实结果与 adatom 中止记录
+- [0.4.0 发布说明](release-0.4.0-notes.md) —— GitHub Release 正文：contacts/ΔSCF 亮点、Madelung 口径修正、实测验证与已知限制
 - [0.3.0 发布说明](release-0.3.0-notes.md) —— GitHub Release 正文：亮点、验证范围、升级注意（与 0.3.0rc1 代码相同）、已知限制、附件
 - [0.3.0 验证记录](validation-0.3.0.md) —— 发布前置核对表（版本/provenance/demo/测试/构建）、SIESTA 端到端与 k 收敛、热导层序修复与自旋链口径、未验证边界与复现命令
 - [0.4.0 接触构型与 ΔSCF 设计与实现计划（2026-11-29）](contacts-dscf-devplan-2026-11-29.md) —— `smj contacts plan|compare` 与可选阶段 `molecule_dscf` 的范围、命令面、配置/阶段契约、硬验收、测试与交付顺序

@@ -2,7 +2,13 @@
 
 本项目遵循语义化版本（0.x 阶段：次版本可含不兼容变更；rc 视为发布候选）。
 
-## 0.4.0.dev0（未发布，master 上的 0.4.0 开发线）
+## 0.4.0 (2026-11-30)
+
+**发布摘要**：新增 `smj contacts`（接触构型矩阵的 plan 与只读对照）与可选阶段
+`molecule_dscf`（气相垂直 ΔSCF IP/EA），两者都是 SIESTA/TranSIESTA 路线；
+已在 gpu1 上用真实 SIESTA 5.4.2 跑通（H₂O₂ 探针 + bpy flat/adatom 接触矩阵），
+修正了 Madelung 口径（见下一节）。0.3.0 的链路行为不变：`dscf` 默认关闭、
+`contacts` 只写计划。
 
 ### 新功能：接触构型矩阵（`smj contacts`，SIESTA-only）
 
