@@ -2,6 +2,149 @@
 
 本项目遵循语义化版本（0.x 阶段：次版本可含不兼容变更；rc 视为发布候选）。
 
+## 0.4.2 (2026-12-09)
+
+**发布摘要**：可信度与可复现补强，计算口径不变。判定指纹改为覆盖全部会改变
+结论的源码；24 条判据显式标注发射器并在报告里单列"未自动判定"；输入哈希缺口
+（缺失/超限/不可读）不再静默；A 链记录 FHI-aims 版本，非已验证版本给告警。
+
+### 判定指纹覆盖全部判定源码
+
+- `judgment_fingerprint()` 不再只哈希 `verdict.py` / `junction/criteria.py` /
+  `junction/validate.py`：现在覆盖 `verdict.py`、`checks.py`、
+  `siesta/report.py` 以及 `junction/*.py` 整目录（含 `landauer.py` 的 S/κ/ZT
+  积分公式、`self_energy.py`、`tcontrol.py` 等）。改这些文件后，旧
+  `manifest.json` 会被判为「判据实现已变化（judgment.sha256 不匹配）」并强制
+  重新判定，而不是继续按 `passed` 发布。
+- 指纹按相对 `smj/` 包根的路径入哈希（跨机器/跨安装位置稳定）；
+  `JUDGMENT_SCHEMA` 升为 `smj.judgment.v2`。升级后第一次
+  `smj report` 会把旧报告重写一次（一次性）。
+- 测试：给 `landauer.py` 追加一个字节 → 指纹必须变；`checks.py` 不可读
+  也不能抛错（退化为已读之和）。
+
+### 判据发射器归属
+
+- `CRITERIA` 每条新增 `emitter`：`run_criteria`（`evaluate_run_criteria`，
+  9 条）、`validate`（`validate_junction_run` 与声子检查，13 条）、
+  `stage_collect`（阶段 collect / prepare 闸门，1 条：`electrodes_disjoint`）、
+  `manual`（需人工判读，1 条：`grid_independence`）。
+- 三条「只有注册行」的判据补上显式发射：`scf_converged` 由
+  `validate_junction_run` 按 `aims.out` 的 SCF 失败标记发射；`au_s_bond` 在
+  `validate_junction_geometry` 里按 2.40–2.44 Å 带（硫醇盐 Au–S）发射；
+  `electrodes_disjoint` 仍以 `aitranss_te` prepare 的分区校验为准（`stage_collect`）。
+- `lint_registry()` 校验 emitter 必填且取值合法；报告 0.1 判定节单列
+  「需人工评估（无自动发射器）」「由阶段闸门把关（不产生 check 行）」与
+  「本次未自动判定（有发射器但本次未发射）」，覆盖情况写进 `manifest.json`
+  的 `criteria_coverage`（含 `gate_checked` 清单）。
+
+### 输入哈希缺口可见
+
+- 新增配置 `provenance.max_hash_bytes`（默认 128 MiB，最小 1 MiB）。
+- `hash_stage_inputs()` 不再静默跳过：缺失/超限/不可读的输入记入
+  `inputs_hash_missing: [{name, size, reason}]`（`reason=missing|oversize|unreadable`），
+  由 runner 写进 `state.json`，报告 0. 概览与 `manifest.json` 的 provenance 可见；
+  `prepare` 的 note 也会列出一条「未记录哈希（缺失/超限/不可读）」。
+
+### FHI-aims 版本守卫
+
+- `molecule_opt` / `aims_scf` / `aims_tip_relax` 的 `results` 记录解析到的
+  FHI-aims 版本；版本不在已验证白名单（`221103`）或解析不到时，`notes` 给出
+  「判据依赖英文 marker」的告警，并标记 `marker_compatibility=unverified`。
+- 新增 `tests/data/aims_logs/` 两个最小 `aims.out`（221103 / 240507）做 marker
+  回归，确保换版本时"误杀"或"漏判"至少有一个测试先报出来。
+
+### 故障注入回归修复
+
+- `validate_junction_run` 的 `aims_scf` 判据新增正常结束闸门：`aims.out` 有
+  `Present geometry is converged.` 却缺 `Have a nice day.`（日志截断/进程被杀）
+  时判 `error`，不再当成 SCF 完成（阶段 collect 本就有此闸门，`smj review` /
+  手工 run 此前会漏判）。
+- `validate_junction_geometry` 的输运轴侧别检查对越界表面索引先过滤再取原子，
+  元数据索引越界时返回 `junction_geom_surface_valid` 的 error，而不是抛
+  `IndexError` 崩溃。
+
+### 热导链解析边界
+
+- `thermal_device.collect` 在 `device_metadata.json` 缺 `spec.in_plane` /
+  `spec.electrode_layers`（或不是整数）时给 `StageError`，不再抛
+  `KeyError` 崩溃——metadata 是自己写出的，残缺说明上游写入或手工编辑出了问题，
+  报告里必须能读到原因。
+- `thermal_relax.collect` 的四道闸门（正常结束行、收敛标记、力块、`geometry.in.next_step`）
+  补测试：截断日志、步数耗尽未收敛、control.in 漏 `compute_forces` 时一律
+  `StageError`，力常数只接受收敛构型的最后一块力。
+- `thermal_relax` 的 results 记录 `aims_version`，版本缺失或不在
+  `KNOWN_AIMS_VERSIONS` 白名单时在 notes 里给 warning（与电子链 SCF/tip 阶段
+  同一套 marker 兼容性口径）。
+
+### B 链日志与声子链坏输入
+
+- `src/smj/siesta/io.py` 与 `siesta/stages.py` 的既有 fail-closed 行为补测试：
+  `convergence` 的版本白名单（5.4.1/5.6.0 拒收）、`>> End of run` 缺失、
+  失败标记、末次 SCF 未收敛、开边界缺 `ts-scf` 迭代；`open_charge` 的
+  共线/非共线字段数；`mulliken_populations` 只认最后一个完整表；
+  `relaxed_geometry` 的原子数/cell/物种顺序/非有限坐标；`_sha_manifest`
+  的重复记录、文件被改与路径逃逸。这一批是"已写好的防御没有测试"，不涉及
+  生产代码改动。
+- `thermal_fc` 的收敛证据与力数据校验（`_check_scf` / `_read_force_data` /
+  `_read_json`）补齐坏输入用例：槽位计数、重复槽位、未收敛槽位、缺位移点、
+  形状/有限性、`forces_all.json` 长度与内嵌 `fc_summary` 不符；`thermal_analyze.prepare`
+  的三道 `StageBlocked`（缺 `force_constants.npy`、缺 `lead_fc`、`load_lead_fc`
+  自检失败）各有回归。
+
+### 测试
+
+- 新增 `tests/test_judgment_fingerprint.py`、`tests/test_provenance_inputs.py`、
+  `tests/test_aims_version_guard.py`、`tests/test_thermal_chain_parsing.py`、
+  `tests/test_siesta_log_edges.py`、`tests/test_thermal_fc_validation.py`；
+  `tests/test_contracts.py` 增加 emitter 归属与指纹覆盖断言；
+  `scripts/gen_docs.py` 判据表增加「发射器」列。
+- `tests/test_validate_emitters.py` 增加截断 `aims.out` 与越界表面索引两条
+  故障注入回归。
+- 测试夹具统一：`tests/conftest.py` 的 `workdir` 改为绝对路径（与 `tmp_path`
+  语义一致，避免配置里的相对路径被按 run 目录二次拼接），6 个仍用
+  `tmp_path` 的 siesta 测试迁到 `workdir`；新增 `bash_exe` 夹具，先跑
+  `bash -c "exit 0"` 探活——本机 DSH 沙箱禁止 Git bash 创建信号管道时，
+  10 个脚本类测试自动 skip（带原因）而不是失败。
+
+## 0.4.1 (2026-12-08)
+
+**发布摘要**：工程化补强，计算口径不变。新增 run 级互斥锁（同一 run 目录
+不再允许两个 smj 进程同时提交/等待/解析）、由代码生成的 `docs/reference.md`
+参考表（CI 校验）、契约测试，以及 `electrode_build` 结果里的每侧金原子**实际**
+数 `au_per_side`。
+
+### 新功能：run 级互斥锁
+
+- `smj stage` / `smj thermal` / `smj run` 进入前对 `<run>/.smj.lock` 取排他
+  锁：同一 run 目录的第二个进程立即失败并打印持有者（`pid=… time=…`），
+  而不是像以前那样两个进程同时通过状态检查、重复提交作业。
+- 只锁锁文件的第 0 字节，持有者信息写在偏移 1 起——Windows 上被锁区间连读
+  都拒绝，所以 pid 不能和被锁字节放在一起。同一进程/线程内可重入。
+- 锁文件留在 run 目录不删：删掉正在被 flock 的文件会让互斥失效。
+
+### 新功能：机器生成的参考表 + 契约测试
+
+- `python scripts/gen_docs.py` 从 CLI 解析器、配置 dataclass、阶段注册表与
+  判据注册表生成 `docs/reference.md`：子命令与参数、全部配置默认值、每阶段
+  依赖/脚本/产物、24 条判据与来源、阶段序/状态/退出码。
+- `python scripts/gen_docs.py --check` 接进 CI 的 `docs` job；改了默认值、
+  子命令或判据却没重新生成时，报出第一处差异行号。
+- `tests/test_contracts.py` 锁定外部依赖的接口：23 个顶层子命令、三条阶段序、
+  9 个状态与 3 个退出码、24 条判据的结构与「物理判据必须有源」规则、
+  `analyze_te` 的结果键。
+- `tests/test_docs_reference.py` 在本地复现 docs job 的检查。
+
+### 行为变化
+
+- `electrode_build` 的 `results.json` 增加 `au_per_side`
+  （`{left, right}`，含 tip 的**实际**原子数）；`au_per_electrode` 仍是配置
+  目标值，builtin 按完整原子层向上取整（30 → 35/侧）。
+
+### 文档
+
+- `docs/smj-计算流程梳理.md` 逐条核对 68 处差异并校正到与 0.4.x 工作树一致，
+  并指向新增的 `docs/reference.md`（参考表以生成物为准，不再手抄）。
+
 ## 0.4.0 (2026-11-30)
 
 **发布摘要**：新增 `smj contacts`（接触构型矩阵的 plan 与只读对照）与可选阶段

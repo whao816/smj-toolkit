@@ -20,12 +20,8 @@ def test_invalid_configuration_rejected_offline(root, name):
         checked_directory(None, root, name, "aims_scf")
 
 
-def test_directory_resolved_by_login_shell(workdir):
-    bash = shutil.which("bash")
-    if os.name == "nt" and shutil.which("git"):
-        bash = Path(shutil.which("git")).parents[1] / "bin/bash.exe"
-    if not bash or not Path(bash).is_file():
-        pytest.skip("requires Bash")
+def test_directory_resolved_by_login_shell(workdir, bash_exe):
+    bash = bash_exe
 
     class Shell:
         def run(self, command, *, timeout):

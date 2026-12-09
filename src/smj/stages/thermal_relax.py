@@ -20,7 +20,7 @@ from pathlib import Path
 from ..errors import StageBlocked, StageError
 from ..junction.tcontrol import make_control
 from ..phonon.forces import ForceBlockError, read_forces
-from ..provenance import sha256_file
+from ..provenance import aims_version_warning, parse_aims_versions, sha256_file
 from ._aims_log import describe, relax_status
 from ._helpers import est_record, submit_command
 from ._thermal_common import (
@@ -130,12 +130,17 @@ class ThermalRelaxStage(Stage):
                 "force_threshold_ev_per_A": float(
                     ctx.config.thermal.fc.relax_force_threshold),
                 "n_force_blocks": text.count("Total atomic forces"),
+                "aims_version": parse_aims_versions(text).get("version"),
             }
         }
+        notes = ["弛豫后最大力 %.3e eV/Å（%d 个力块，取最后一块）"
+                 % (max_force, results["thermal_relax"]["n_force_blocks"])]
+        marker_warning = aims_version_warning(parse_aims_versions(text))
+        if marker_warning is not None:
+            notes.append(marker_warning)
         return self.collected(
             ctx, stage_dir,
             artifacts=[name for name in self.outputs
                        if (stage_dir / name).is_file()],
             results=results,
-            notes=["弛豫后最大力 %.3e eV/Å（%d 个力块，取最后一块）"
-                   % (max_force, results["thermal_relax"]["n_force_blocks"])])
+            notes=notes)

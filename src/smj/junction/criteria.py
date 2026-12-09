@@ -69,29 +69,37 @@ MIN_QUADRATURE_RATIO = 0.95
 MAX_FERMI_MOMENT_KBT = 0.25
 
 # kind: physical(物理判据, 须有源) | engineering(程序/接口语义, 免源但须标注)
+# emitter: 谁在运行时发射这条判据(2026-12-09 加, 见 m02283 复核):
+#   run_criteria  - evaluate_run_criteria() 逐条 _check();
+#   validate      - validate.py / phonon/checks.py 的几何与声子检查发射;
+#   stage_collect - 由阶段采集门硬拒(SCF 不收敛、电极分区相交), 不产 check dict;
+#   manual        - 无自动发射器, 需人工评估(报告里单列"未自动判定")。
+# tests/test_contracts.py 断言 24 条都有下列取值之一, CI 内 ratchet。
+EMITTERS = ("run_criteria", "validate", "stage_collect", "manual")
+
 # gate: error(阻断) | warn(告警) | info(仅报告)
 CRITERIA = [
-    {'name': 'gaussian_no_imaginary', 'kind': 'physical', 'gate': 'error', 'implemented': True,
+    {'emitter': 'validate', 'name': 'gaussian_no_imaginary', 'kind': 'physical', 'gate': 'error', 'implemented': True,
      'band': None, 'source': dict(THY, locator='—'),
      'note': '虚频判据源为项目既定口径(任务卡 §3); 低频噪声阈值仍无源, 见 KNOWN_GAPS'},
 
-    {'name': 'scf_converged', 'kind': 'engineering', 'gate': 'error', 'implemented': True,
+    {'emitter': 'validate', 'name': 'scf_converged', 'kind': 'engineering', 'gate': 'error', 'implemented': True,
      'band': None, 'source': None, 'note': 'FHI-aims 自洽收敛标记(程序语义)'},
 
     # 2026-11-11 本地补丁 (smj F2): 产物缺失必须是 error 级判据, 不能被"零判据"静默判过。
-    {'name': 'te_present', 'kind': 'engineering', 'gate': 'error', 'implemented': True,
+    {'emitter': 'run_criteria', 'name': 'te_present', 'kind': 'engineering', 'gate': 'error', 'implemented': True,
      'band': None, 'source': None,
      'note': 'transmission 产物存在性(程序语义); 缺失或不可解析时物理判据无法评估, 不得判 passed'},
 
-    {'name': 'grid_independence', 'kind': 'physical', 'gate': 'warn', 'implemented': True,
+    {'emitter': 'manual', 'name': 'grid_independence', 'kind': 'physical', 'gate': 'warn', 'implemented': True,
      'band': [0.01, None], 'source': dict(THY, locator='—'),
      'note': '抽稀后 L0/L1/L2 相对变化 <1%(任务卡 §5.1.3); 本会话实测 <=0.09%'},
 
-    {'name': 'electrodes_disjoint', 'kind': 'engineering', 'gate': 'error', 'implemented': True,
+    {'emitter': 'stage_collect', 'name': 'electrodes_disjoint', 'kind': 'engineering', 'gate': 'error', 'implemented': True,
      'band': None, 'source': None,
      'note': 'aitranss 语义: 左右电极共享原子即终止(trans.f); 见 P0-4'},
 
-    {'name': 'au_s_bond', 'kind': 'physical', 'gate': 'warn', 'implemented': True,
+    {'emitter': 'validate', 'name': 'au_s_bond', 'kind': 'physical', 'gate': 'warn', 'implemented': True,
      'band': list(AU_S_BOND_BAND), 'source': dict(JAC, locator='摘要: Au(111)(sqrt3xsqrt3)R30-CH3S atop, '
                                                        'NIXSW+S1s PhD, S-Au=2.42+-0.02 A'),
      'note': '实验锚点 Jackson 2009 2.42+-0.02 -> 带 [2.40, 2.44](2.44=2.42+0.02; 旧上端 2.49 '
@@ -101,7 +109,7 @@ CRITERIA = [
              '仅适用于 S 为锚的去质子硫醇盐；-SCH3 等硫醚的 S–Au 是配位接触，N/Se 等非 S 锚'
              '只报接触距离，均不适用'},
 
-    {'name': 't_ef_resonance_attribution', 'kind': 'physical', 'gate': 'warn', 'implemented': True,
+    {'emitter': 'run_criteria', 'name': 't_ef_resonance_attribution', 'kind': 'physical', 'gate': 'warn', 'implemented': True,
      'band': [0.15, 1.0], 'source': dict(THY, locator='§V.2: 窄峰 -1.5/-1.0 eV, 宽峰 -3.0/+2.5 eV'),
      'note': 'E_F±1.0 eV 内的显著透射峰按族归因(见 EXPECTED_RESONANCE): 无峰 -> pass; 峰落在'
              '预期通道侧且 |ΔE|∈[0.15,1.0] eV -> pass(物理信号已归因); 侧别不符/距 E_F 过近/'
@@ -109,7 +117,7 @@ CRITERIA = [
              '(Gulyaev 2026), 不是"允许的物理共振距离"; 该文最近峰恰在 -1.0 eV(余量为 0), '
              '且 PBE 会把峰系统性推向 E_F(本管线 BDT -0.339 eV), 故不要求峰位复现文献值'},
 
-    {'name': 'g_in_theory_band', 'kind': 'physical', 'gate': 'warn', 'implemented': True,
+    {'emitter': 'run_criteria', 'name': 'g_in_theory_band', 'kind': 'physical', 'gate': 'warn', 'implemented': True,
      'band': [0.03, 0.4], 'source': dict(THY, locator='§V.2 + Fig.10 派生: 0.1 G0 x '
                                                        '(Ref.15 的 1/3 ... Ref.48 的 4)'),
      'evidence': 'derived',
@@ -122,7 +130,7 @@ CRITERIA = [
                               '0.1 G0 与其 Ref.15/48 的 x3/x4 比例, 派生); 300 K 下 '
                               'G/G0≈T(E_F), 换分子族不作闸门 —— 2026-10-24 用户拍板')}},
 
-    {'name': 'seebeck_sign', 'kind': 'physical', 'gate': 'error', 'implemented': True,
+    {'emitter': 'run_criteria', 'name': 'seebeck_sign', 'kind': 'physical', 'gate': 'error', 'implemented': True,
      'band': [0, None], 'source': {'doi': '10.1126/science.1137149', 'locator': '摘要/正文'},
      'note': 'Reddy 2007 +8.7+-2.1 与 Lee 2014 +7.4+-0.5 同号为正 -> 铁律判据',
      'applies_to': {'families': ('Au-BDT-Au',),
@@ -130,19 +138,19 @@ CRITERIA = [
                               '性质; 换分子体系(如 2CN)不得当普适闸门 —— 2026-10-24 用户拍板'
                               '"窄口径", 2CN 记不适用而非判否')}},
 
-    {'name': 'te_window_covers_efermi', 'kind': 'physical', 'gate': 'error', 'implemented': True,
+    {'emitter': 'run_criteria', 'name': 'te_window_covers_efermi', 'kind': 'physical', 'gate': 'error', 'implemented': True,
      'band': None, 'source': None,
      'note': '2026-11-20 复核 P1-2: TE.dat 的 E-E_F 必须跨 0(min<=0<=max)。整窗落在 E_F '
              '一侧时费米窗权重全在同一侧, L0/L1/L2 不是 E_F 处展开, S 无物理意义 -> failed'},
 
-    {'name': 'te_thermal_window_coverage', 'kind': 'physical', 'gate': 'error', 'implemented': True,
+    {'emitter': 'run_criteria', 'name': 'te_thermal_window_coverage', 'kind': 'physical', 'gate': 'error', 'implemented': True,
      'band': [MIN_THERMAL_COVERAGE, 1.0], 'source': None,
      'note': '2026-11-20 复审 P1-1: 窗口跨 0 还不够 —— 覆盖权重 f(E_min)-f(E_max) 也必须 ≥0.95'
              '(≈ E_F ±3.66 kBT)。窄窗(实测 [-0.025,+0.001] eV, 覆盖 0.234)下截窗积分仍给出数, '
              '但 G 被低估(~4x)、S 的符号可被端点带偏; 这是数值约定而非物理常数, 故登记在 '
              'KNOWN_GAPS; 未过按"证据不足"(missing)归约 inconclusive, 不写成否证 H0'},
 
-    {'name': 'te_fermi_quadrature', 'kind': 'physical', 'gate': 'error', 'implemented': True,
+    {'emitter': 'run_criteria', 'name': 'te_fermi_quadrature', 'kind': 'physical', 'gate': 'error', 'implemented': True,
      'band': [MIN_QUADRATURE_RATIO, 1.05], 'source': None,
      'note': '2026-11-21 复审 R1: 覆盖判据只看端点, 与网格密度无关。E_F 附近网格不足以'
              '分辨费米窗时, 梯形求积把权重积分低估(实测 12 点/0.2 eV 步长: 比值 0.577、'
@@ -150,13 +158,13 @@ CRITERIA = [
              '且 |一阶矩| <=0.25 kBT; 这是数值约定而非物理常数, 故登记在 KNOWN_GAPS; '
              '未过按"证据不足"(missing)归约 inconclusive, 不写成否证 H0'},
 
-    {'name': 'k_e_zt_order', 'kind': 'physical', 'gate': 'warn', 'implemented': True,
+    {'emitter': 'run_criteria', 'name': 'k_e_zt_order', 'kind': 'physical', 'gate': 'warn', 'implemented': True,
      'band': None, 'source': None,
      'note': '2026-11-20 复核 R12: 评估器确实会 emit 该判据(κe≥0 与 ZT 量级常识), '
              '原元数据写 implemented=False 与行为不符, 已改正; 正式文献来源待补, '
              '仍列在 KNOWN_GAPS 里(ratchet 只许减不许增)'},
 
-    {'name': 'spin_channel_consistency', 'kind': 'engineering', 'gate': 'error',
+    {'emitter': 'run_criteria', 'name': 'spin_channel_consistency', 'kind': 'engineering', 'gate': 'error',
      'implemented': True, 'band': None, 'source': None,
      'note': '2026-11-21 批 B (S2): results.json 的 spin 块必须与总输运口径自洽 —— '
              'g_over_g0_total == 0.5*(L0α+L0β)（相对 1e-9），且 '
@@ -170,60 +178,60 @@ CRITERIA = [
     # 文件, 声子透射谱写在 thermal.json 的 spectrum(或 transmission_ph.csv)。
     # 这十条只在 thermal.json 存在时生效; 缺 thermal.json 的热导 run 由
     # review 出 unavailable, 不是 pass(方案 §11)。
-    {'name': 'ph_transmission_present', 'kind': 'engineering', 'gate': 'error',
+    {'emitter': 'validate', 'name': 'ph_transmission_present', 'kind': 'engineering', 'gate': 'error',
      'implemented': True, 'band': None, 'source': None,
      'note': 'thermal.json 及其 spectrum 段存在且可解析(程序语义); 缺失时其余'
              '九条无法评估, 不得判 passed。刻意不含 te 字样'},
 
-    {'name': 'ph_relax_converged', 'kind': 'engineering', 'gate': 'error',
+    {'emitter': 'validate', 'name': 'ph_relax_converged', 'kind': 'engineering', 'gate': 'error',
      'implemented': True, 'band': [None, 1.0e-2], 'source': None,
      'note': '力常数精度的上游闸门: thermal_relax 的 max|F| <= 1e-2 eV/A, 且 '
              'control.in 里 sc_accuracy_forces 已显式设置。几何没收敛时后面 6N '
              '个位移全部白算, 不能用 scf_converged 顶替(后者只管 SCF 残差)'},
 
-    {'name': 'ph_band_top_zero', 'kind': 'physical', 'gate': 'error',
+    {'emitter': 'validate', 'name': 'ph_band_top_zero', 'kind': 'physical', 'gate': 'error',
      'implemented': True, 'band': [None, 1.0e-6],
      'source': dict(LYN, locator='fcc-Au 声子色散, L 点最高支 4.71 THz'),
      'note': 'Au 声子带顶 4.71 THz = 19.5 meV(全 BZ 最高)之上不许有透射: '
              '须有带顶以上采样，且 T_ph(hw > 带顶) ≤ 1e-6。分子内 100-400 meV 高频模在带顶之上'
              '弹性透射严格为零, 若出现非零值是电极 FC 或自能接错了(不是物理)'},
 
-    {'name': 'ph_quantum_bound', 'kind': 'physical', 'gate': 'error',
+    {'emitter': 'validate', 'name': 'ph_quantum_bound', 'kind': 'physical', 'gate': 'error',
      'implemented': True, 'band': None,
      'source': dict(SCH, locator='单通道量子热导 G_Q = pi^2 kB^2 T / 3h'),
      'note': '每个传输通道最多贡献 G_Q(T)。默认三通道协议采用 G_ph ≤ 3*G_Q(T)，'
              '多模电极须根据全谱传输通道数及横向归一化选取上限。'},
 
-    {'name': 'ph_acoustic_limit', 'kind': 'physical', 'gate': 'error',
+    {'emitter': 'validate', 'name': 'ph_acoustic_limit', 'kind': 'physical', 'gate': 'error',
      'implemented': True, 'band': [None, 3.0],
      'source': dict(SCH, locator='每通道 G_Q = pi^2 kB^2 T / 3h; 线性响应'),
      'note': 'T_ph(w->0) <= 3(**k 平均口径**)。Gamma 点折叠的 3x3 超胞里三条'
              '声学支给 3, 不是 3*N_k; 若求和未除 N_k 会得 3*9=27, 这条就是'
              '抓它的。物理上限: 每个声学支在 w->0 恰好 1'},
 
-    {'name': 'ph_asr_residual', 'kind': 'engineering', 'gate': 'warn',
+    {'emitter': 'validate', 'name': 'ph_asr_residual', 'kind': 'engineering', 'gate': 'warn',
      'implemented': True, 'band': [None, 1.0e-3], 'source': None,
      'note': '对三个刚性平移方向，完整器件行与互易输运分区的投影前相对残差都须 ≤ 1e-3。'
              '输运分区只保留器件到主层的接触耦合。缺分区证据时标记为未定。'},
 
-    {'name': 'ph_fc_symmetry', 'kind': 'engineering', 'gate': 'warn',
+    {'emitter': 'validate', 'name': 'ph_fc_symmetry', 'kind': 'engineering', 'gate': 'warn',
      'implemented': True, 'band': [None, 5.0e-2], 'source': None,
      'note': '力常数对称性 ||K-K^T||/||K|| < 5%。中心差分与有限收敛的力应当'
              '对称; 明显不对称说明力噪声大或正负位移没配对'},
 
-    {'name': 'ph_imaginary_modes', 'kind': 'physical', 'gate': 'warn',
+    {'emitter': 'validate', 'name': 'ph_imaginary_modes', 'kind': 'physical', 'gate': 'warn',
      'implemented': True, 'band': [PH_IMAGINARY_TOL_CM1, None],
      'source': dict(KLO, locator='声子输运前检查无虚频(同族做法)'),
      'note': '器件区动力学矩阵不得有 < -10 cm^-1 的虚频(-10 cm^-1 是数值噪声'
              '容限, 见调研报告 §6 陷阱④)。有虚频说明构型不稳, 该 run 只能'
              'inconclusive: 热导数值仍报, 但不作为定量结论'},
 
-    {'name': 'ph_lead_cell_match', 'kind': 'engineering', 'gate': 'error',
+    {'emitter': 'validate', 'name': 'ph_lead_cell_match', 'kind': 'engineering', 'gate': 'error',
      'implemented': True, 'band': None, 'source': None,
      'note': '冻结 lead FC 的面内胞(n_atoms_per_layer/in_plane/a_lattice)必须与'
              '本次器件配置一致; 不一致时自能来自另一套几何, G_ph 无意义'},
 
-    {'name': 'ph_grid_independence', 'kind': 'engineering', 'gate': 'warn',
+    {'emitter': 'validate', 'name': 'ph_grid_independence', 'kind': 'engineering', 'gate': 'warn',
      'implemented': True, 'band': [0.05, None], 'source': None,
      'note': '能量网格步长减半后 G_ph 相对变化 < 5%(声子侧对应电子链的 '
              'grid_independence)。只对同一 force_constants.npy 重算, 不重跑 DFT。'
@@ -422,7 +430,26 @@ def lint_registry(criteria=None) -> list:
                                  'issue': 'applies_to 缺 basis(标定依据: 为何只对该族适用)'})
         if not c.get('implemented', False):
             problems.append({'name': c.get('name'), 'issue': 'implemented=False(仅有文档, 无闸门)'})
+        # 2026-12-09 (m02283 复核 ②): 每条判据必须声明运行时归属, 否则读者会
+        # 以为它被评估过。取值为 EMITTERS 之一; manual 的条目在报告里单列。
+        emitter = c.get('emitter')
+        if emitter not in EMITTERS:
+            problems.append({'name': c.get('name'),
+                             'issue': 'emitter 非法: %r(应为 %s 之一)' % (emitter, '|'.join(EMITTERS))})
     return problems
+
+
+def emitter_of(name: str) -> str:
+    """返回判据的发射器类别; 未注册返回空串。"""
+    for c in CRITERIA:
+        if c.get('name') == name:
+            return c.get('emitter', '')
+    return ''
+
+
+def manual_criteria() -> tuple:
+    """无自动发射器、需人工评估的判据名（报告里单列"未自动判定"）。"""
+    return tuple(c['name'] for c in CRITERIA if c.get('emitter') == 'manual')
 
 
 # P1-1: physics_verdict 与任务卡 §9 措辞的映射(v0.4 §2.2 P1-1 表)

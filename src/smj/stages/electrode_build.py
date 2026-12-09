@@ -165,11 +165,22 @@ class ElectrodeBuildStage(Stage):
                 % (expected, actual))
         fingerprint = metadata.get("surface_fingerprint")
         surface = metadata.get("surface_indices") or {}
+        # 2026-12-08 工程化 W4：``au_per_electrode`` 记的是**配置目标**（builtin 下
+        # 按完整原子层截断，实际会略多）。把实际每侧电极原子数（含 tip，与
+        # metadata 的 ``left/right_electrode_indices`` 同口径）一并落进 results，
+        # 免得下游把 30 误当实际值。
+        left_electrode = metadata.get("left_electrode_indices") or []
+        right_electrode = metadata.get("right_electrode_indices") or []
+        au_per_side = {
+            "left": len(left_electrode) or None,
+            "right": len(right_electrode) or None,
+        }
         results = {
             "electrode_build": {
                 "final_atom_count": actual,
                 "original_atom_count": metadata.get("original_atom_count"),
                 "au_per_electrode": metadata.get("au_per_electrode"),
+                "au_per_side": au_per_side,
                 "left_tip_index": metadata.get("left_tip_index"),
                 "right_tip_index": metadata.get("right_tip_index"),
                 "surface_fingerprint": fingerprint,

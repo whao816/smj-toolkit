@@ -15,6 +15,7 @@ from pathlib import Path
 from ..junction.inputs import make_aims_scf_input
 from ..errors import StageBlocked, StageError
 from ..provenance import (
+    aims_version_warning,
     parse_aims_versions,
     record_observed_software,
     sha256_file,
@@ -325,6 +326,14 @@ class AimsScfStage(Stage):
             record_observed_software(ctx.layout.run_dir, self.name, software)
         else:
             notes.append("未从 aims.out 解析到 FHI-aims 版本/uuid：远端软件版本未入档")
+        # 2026-12-09 (m02283 ④)：marker 兼容性白名单提示（不改判定）。
+        marker_warning = aims_version_warning(software)
+        if marker_warning:
+            notes.append(marker_warning)
+            if software:
+                software["marker_compatibility"] = "unverified"
+        elif software:
+            software["marker_compatibility"] = "known"
         results = {
             "aims_scf": {
                 "atom_count": self.count_aims_atoms(stage_dir / "geometry.in"),

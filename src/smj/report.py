@@ -536,6 +536,21 @@ def build_manifest(target: Any, *, run_id: str | None = None,
             warnings.append("run_spec.json 标记为 reconstructed：参数来自事后重建，不是原始快照")
     if run_spec is not None:
         provenance["protocol_sha256"] = run_spec.get("protocol_sha256")
+    # 2026-12-09 (m02283 ③): 输入哈希缺口不能静默跳过 —— 超大/不可读/缺失的输入
+    # 由 runner.prepare 记在 state 的 inputs_hash_missing 里，这里汇总进 manifest，
+    # 报告 0. 概览与 0.1 判定都能看到。
+    inputs_hash_missing: dict[str, list] = {}
+    for name in state.order:
+        stage_state = state.stages.get(name)
+        entries = (stage_state.extra or {}).get("inputs_hash_missing") if stage_state else None
+        if entries:
+            inputs_hash_missing[name] = list(entries)
+    provenance["inputs_hash_missing"] = inputs_hash_missing
+    if inputs_hash_missing:
+        warnings.append(
+            "有 %d 个阶段存在未哈希输入（reason=missing/oversize/unreadable，"
+            "清单见 state.json 的 inputs_hash_missing）: %s"
+            % (len(inputs_hash_missing), ", ".join(sorted(inputs_hash_missing))))
 
     spec_data = dict(spec or {}) or dict((run_spec or {}).get("config") or {})
     if state.backend == "transiesta":
@@ -649,11 +664,46 @@ def build_manifest(target: Any, *, run_id: str | None = None,
                  "unregistered_checks", "completeness")
             }
             manifest["checks"] = verdict.get("checks", [])
+            # 2026-12-09 (m02283 ②): 注册表 24 条判据里有的只有注册行、本次并未
+            # 被评估。报告 0.1 节单列"未自动判定"，读者不再以为全部判据都跑过。
+            manifest["criteria_coverage"] = _criteria_coverage(manifest["checks"])
         except Exception as exc:  # noqa: BLE001
             manifest["verdict"] = {"error": "validate_junction_run 失败: %s" % exc}
     manifest["totals"] = totals
     manifest["review"] = _review_summary(run_dir)
     return manifest
+
+
+def _criteria_coverage(checks) -> dict[str, Any]:
+    """注册表 24 条判据在本 run 里的发射情况（2026-12-09, m02283 ②）。
+
+    ``checks`` 是 validate/真实结算产生的 check 列表；判据名不在其中即本次未评估。
+    manual 的条目没有自动发射器，报告直接标成"需人工评估"。
+    """
+    from smj.junction import criteria as crit  # lazy: vendored
+
+    emitted = {str(c.get("name")) for c in (checks or []) if isinstance(c, dict)}
+    rows = []
+    for item in crit.CRITERIA:
+        name = str(item.get("name"))
+        rows.append({
+            "name": name,
+            "emitter": item.get("emitter"),
+            "emitted": name in emitted,
+        })
+    manual = [r["name"] for r in rows if r["emitter"] == "manual"]
+    gate_checked = [r["name"] for r in rows
+                    if r["emitter"] == "stage_collect" and not r["emitted"]]
+    not_emitted = [r["name"] for r in rows
+                   if r["emitter"] not in ("manual", "stage_collect")
+                   and not r["emitted"]]
+    return {
+        "rows": rows,
+        "emitted": [r["name"] for r in rows if r["emitted"]],
+        "manual": manual,
+        "gate_checked": gate_checked,
+        "not_emitted": not_emitted,
+    }
 
 
 def _review_summary(run_dir: Path) -> dict[str, Any] | None:
@@ -1094,6 +1144,12 @@ def render_report(manifest: Mapping[str, Any]) -> str:
         else:
             snap = "缺失"
         lines.append("| 参数快照 | %s；protocol %s… |" % (_cell(snap), _cell(protocol)))
+    missing_inputs = prov.get("inputs_hash_missing") or {}
+    if missing_inputs:
+        count = sum(len(v) for v in missing_inputs.values())
+        lines.append("| 输入哈希 | 有 %d 个输入未哈希（阶段 %s；清单见 state.json "
+                     "inputs_hash_missing） |"
+                     % (count, _cell(", ".join(sorted(missing_inputs)))))
     lines.append("| 阶段数 / 文件总量 | %s / %.3f GiB |"
                  % (totals.get("stages"), float(totals.get("gib") or 0.0)))
     statuses = state.get("stages") or {}
@@ -1174,7 +1230,23 @@ def render_report(manifest: Mapping[str, Any]) -> str:
             # inconclusive；报告若把它丢掉，就会出现"无法判定"与"全部通过"并存。
             lines.append("- 未登记判据（未参与 H0 归约）: %s"
                          % ", ".join("`%s`" % x for x in unregistered))
-        if not failed and not inconclusive and not missing and not unregistered:
+        # 2026-12-09 (m02283 ②)：注册表里有、本次却未被评估的判据要显式列出，
+        # 否则"全部判据通过"会被读成 24 条都跑过。
+        coverage = man.get("criteria_coverage") or {}
+        manual = list(coverage.get("manual") or [])
+        gate_checked = list(coverage.get("gate_checked") or [])
+        not_emitted = list(coverage.get("not_emitted") or [])
+        if manual:
+            lines.append("- 需人工评估（无自动发射器）: %s"
+                         % ", ".join("`%s`" % x for x in manual))
+        if gate_checked:
+            lines.append("- 由阶段闸门把关（不产生 check 行）: %s"
+                         % ", ".join("`%s`" % x for x in gate_checked))
+        if not_emitted:
+            lines.append("- 本次未自动判定（有发射器但未发射）: %s"
+                         % ", ".join("`%s`" % x for x in not_emitted))
+        if (not failed and not inconclusive and not missing and not unregistered
+                and not manual and not gate_checked and not not_emitted):
             lines.append("- 全部判据通过（仅代表判据层面未被否证）。")
     elif isinstance(verdict, dict) and verdict.get("error"):
         lines.append("> 判定不可用: %s" % _cell(verdict.get("error")))

@@ -10,8 +10,8 @@ from smj.siesta.workflow import stage_protocol
 from smj.state import RunLayout, RunState
 
 
-def completed(tmp_path):
-    cfg = RunConfig(RunInfo("report", dir=str(tmp_path), mode="local"))
+def completed(root):
+    cfg = RunConfig(RunInfo("report", dir=str(root), mode="local"))
     cfg.transport.backend = "transiesta"
     layout = RunLayout(cfg.run_dir)
     state = RunState(cfg.name, backend="transiesta")
@@ -44,8 +44,8 @@ def completed(tmp_path):
     return cfg, state
 
 
-def test_report_and_review_show_only_verified_siesta_results(tmp_path):
-    cfg, state = completed(tmp_path)
+def test_report_and_review_show_only_verified_siesta_results(workdir):
+    cfg, state = completed(workdir)
     data = generate_report(cfg, include_checks=True)
     assert data["manifest"]["transport"]["G_over_G0"] == .129
     assert data["manifest"]["verdict"]["physics_verdict"] == "inconclusive"
@@ -60,8 +60,8 @@ def test_report_and_review_show_only_verified_siesta_results(tmp_path):
     assert json.loads((cfg.run_dir / "review.json").read_text(encoding="utf-8"))["status"] == "blocked"
 
 
-def test_partial_and_reconfigured_runs_do_not_report_old_results(tmp_path):
-    cfg, state = completed(tmp_path)
+def test_partial_and_reconfigured_runs_do_not_report_old_results(workdir):
+    cfg, state = completed(workdir)
     cfg.transport.temperature = 100.
     assert generate_report(cfg)["manifest"]["transport"] is None
     state.set("siesta_junction_relax", status="prepared")
@@ -70,8 +70,8 @@ def test_partial_and_reconfigured_runs_do_not_report_old_results(tmp_path):
     assert not review_run(cfg.run_dir).ok
 
 
-def test_saved_route_without_state_is_incomplete(tmp_path):
-    cfg, _ = completed(tmp_path)
+def test_saved_route_without_state_is_incomplete(workdir):
+    cfg, _ = completed(workdir)
     (cfg.run_dir / "state.json").unlink()
     dump(cfg.run_dir / "run_spec.json", {"config": {"transport": {"backend": "transiesta"}}})
     result = generate_report(cfg.run_dir)

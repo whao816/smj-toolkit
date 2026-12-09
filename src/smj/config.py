@@ -161,6 +161,13 @@ class MoleculeConfig:
     #: 仅 Gaussian 分支：开壳层优化加 ``Stable=Opt``（先做波函数稳定性检查再优化），
     #: 用于怀疑当前解不是最低能量自旋态时。默认关闭——它让每次优化多一遍稳定性分析。
     stable_check: bool = False
+    #: 仅 Gaussian 分支：追加到路由行的关键字（如 ``empiricaldispersion=gd3bj``）。
+    route_extra: str = ""
+    #: 仅 Gaussian 分支：显式基组卡片文件（gen/genecp 块）。路径相对 run 目录。
+    #: Gaussian 的 gen 块不接受基组名；Cu/LANL08 + 6-31+G(d) 这类混合基组必须用它。
+    basis_file: str | None = None
+    #: 仅 Gaussian 分支：是否在优化后做频率分析（默认 True，保留旧口径）。
+    freq: bool = True
 
     def __post_init__(self) -> None:
         if self.fixed_spin_moment is None:
@@ -458,6 +465,18 @@ class PathsConfig:
 
 
 @dataclass
+class ProvenanceConfig:
+    """溯源参数（2026-12-09, m02283 ③）。
+
+    ``max_hash_bytes`` 控制单个输入/产物文件的哈希上限：超过上限的文件不会
+    被静默"当作已哈希"，而是记进 ``state.json`` 的 ``inputs_hash_missing`` /
+    ``output_hash_missing``（name/size/reason），报告 0. 概览也会写明。
+    """
+
+    max_hash_bytes: int = 128 * 1024 * 1024   # 128 MiB；>= 1 MiB 才能配置
+
+
+@dataclass
 class ReviewConfig:
     """结构复核 / 报告（附带功能）的开关。
 
@@ -531,6 +550,7 @@ class RunConfig:
     siesta: dict[str, Any] = field(default_factory=dict, kw_only=True)
     cluster: ClusterConfig = field(default_factory=ClusterConfig)
     paths: PathsConfig = field(default_factory=PathsConfig)
+    provenance: ProvenanceConfig = field(default_factory=ProvenanceConfig)
     review: ReviewConfig = field(default_factory=ReviewConfig)
     source: Path | None = None
     warnings: list[str] = field(default_factory=list)
@@ -576,7 +596,7 @@ class RunConfig:
 # 解析
 # --------------------------------------------------------------------------- #
 _KNOWN_SECTIONS = {"siesta", "run", "molecule", "electrode", "transport", "thermal",
-                   "cluster", "paths", "review"}
+                   "cluster", "paths", "provenance", "review"}
 
 _RUN_KEYS = {"name", "dir", "mode", "clean", "keep_going"}
 _MOLECULE_KEYS = {
@@ -584,7 +604,7 @@ _MOLECULE_KEYS = {
     "broken_symmetry",
     "method", "basis", "family",
     "opt_engine", "opt_functional", "opt_basis", "opt_force_threshold",
-    "stable_check",
+    "stable_check", "route_extra", "basis_file", "freq",
 }
 _ELECTRODE_KEYS = {
     "au_per_electrode", "left_anchor", "right_anchor", "au_tip_distance",
@@ -613,6 +633,7 @@ _CLUSTER_KEYS = {
     "time_limit", "mem",
 }
 _PATHS_KEYS = {"templates", "species_defaults", "species_dir"}
+_PROVENANCE_KEYS = {"max_hash_bytes"}
 _REVIEW_KEYS = {"connection_check", "connection_check_deviation", "auto_connection_check",
                 "accept_deviation",
                 # 2026-11-15 更名前的旧键（仍接受，等价于 connection_check*）
@@ -628,6 +649,7 @@ def known_keys() -> dict[str, set[str]]:
         "electrode": set(_ELECTRODE_KEYS), "transport": set(_TRANSPORT_KEYS),
         "thermal": set(_THERMAL_KEYS),
         "cluster": set(_CLUSTER_KEYS), "paths": set(_PATHS_KEYS),
+        "provenance": set(_PROVENANCE_KEYS),
         "review": set(_REVIEW_KEYS),
     }
 
@@ -708,6 +730,11 @@ def _parse_molecule(data: Mapping[str, Any], warnings: list[str]) -> MoleculeCon
         opt_force_threshold=_as_str(
             data.get("opt_force_threshold") or "1.e-2", "molecule.opt_force_threshold"),
         stable_check=_as_bool(data.get("stable_check", False), "molecule.stable_check"),
+        route_extra=_as_str(data.get("route_extra"), "molecule.route_extra",
+                            allow_empty=True) or "",
+        basis_file=_as_str(data.get("basis_file"), "molecule.basis_file",
+                          allow_empty=True) or None,
+        freq=_as_bool(data.get("freq", True), "molecule.freq"),
     )
     from .engines import engine_names  # lazy: 避免配置模块顶层拉进产物解析依赖
 
@@ -716,6 +743,13 @@ def _parse_molecule(data: Mapping[str, Any], warnings: list[str]) -> MoleculeCon
         raise ConfigError(
             "molecule.opt_engine 应为 %s，实际是 %r"
             % (" 或 ".join(valid), cfg.opt_engine))
+    if (cfg.opt_engine == "gaussian" and cfg.basis.lower() in ("gen", "genecp")
+            and not cfg.basis_file):
+        # Gaussian 的 gen/genecp 块只认显式卡片；没有块文件时高斯会在 L301 报
+        # "End of file reading basis center"，与其到集群上才失败，不如配置期拦住。
+        raise ConfigError(
+            "molecule.basis=%r 需要 molecule.basis_file 指向显式基组卡片文件"
+            "（gen/genecp 块；混合基组不能写基组名）" % cfg.basis)
     try:
         threshold = float(cfg.opt_force_threshold)
     except ValueError:
@@ -1102,6 +1136,18 @@ def _parse_paths(data: Mapping[str, Any], warnings: list[str]) -> PathsConfig:
     )
 
 
+def _parse_provenance(data: Mapping[str, Any], warnings: list[str]) -> ProvenanceConfig:
+    """解析 ``provenance:`` 段（2026-12-09 新增，只含哈希上限）。"""
+    _warn_unknown("provenance", data, _PROVENANCE_KEYS, warnings)
+    raw = data.get("max_hash_bytes")
+    if raw is None:
+        return ProvenanceConfig()
+    value = _as_int(raw, "provenance.max_hash_bytes")
+    if value < 1024 * 1024:
+        raise ConfigError("provenance.max_hash_bytes 不得小于 1 MiB（%d）" % value)
+    return ProvenanceConfig(max_hash_bytes=value)
+
+
 def _parse_review(data: Mapping[str, Any], warnings: list[str]) -> ReviewConfig:
     _warn_unknown("review", data, _REVIEW_KEYS, warnings)
     accept = data.get("accept_deviation")
@@ -1161,6 +1207,7 @@ def load_config(path: str | Path | None = None) -> RunConfig:
         thermal=_parse_thermal(_section(raw, "thermal", "config", warnings), warnings),
         cluster=_parse_cluster(_section(raw, "cluster", "config", warnings), warnings),
         paths=_parse_paths(_section(raw, "paths", "config", warnings), warnings),
+        provenance=_parse_provenance(_section(raw, "provenance", "config", warnings), warnings),
         review=_parse_review(_section(raw, "review", "config", warnings), warnings),
         source=cfg_path,
         warnings=warnings,
@@ -1292,6 +1339,9 @@ cluster:
 paths:
   templates: null
   species_defaults: null
+
+provenance:
+  max_hash_bytes: 134217728   # 128 MiB；超过上限的输入/产物不哈希，记入 inputs_hash_missing/output_hash_missing
 
 review:
   connection_check: true          # 连接核对（核对每侧三个表面原子与 tcontrol 是否一致）

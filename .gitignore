@@ -19,4 +19,9 @@ saved_structures/
 
 # pytest 在本机被沙箱拒绝时会落在仓库根
 pytest-of-*/
+# --basetemp 指向仓库内时留下的临时目录（沙箱可能无权再删）
+.pytest-tmp*/
 
+
+# 工程化测量原型（覆盖率/变异/故障注入），不入版本库
+_eval/

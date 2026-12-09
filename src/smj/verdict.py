@@ -39,39 +39,66 @@ ACCEPTED_STATUSES: tuple[str, ...] = ("collected", "skipped")
 AWAITING_STATUSES: tuple[str, ...] = ("finished",)
 
 #: 判定口径的 schema 版本。语义变更时递增；源文件指纹负责捕获实现变更。
-JUDGMENT_SCHEMA = "smj.judgment.v1"
+JUDGMENT_SCHEMA = "smj.judgment.v2"
+
+#: 参与判定指纹的显式模块（相对 ``smj/`` 包根）。
+#: 2026-12-09 (m02283 ①) 复核：只哈希 criteria/validate 不够 ——
+#: ``siesta/report.py`` 的 B 链 physics_verdict、``junction/landauer.py`` 的
+#: S/κ/ZT 积分公式、``checks.py`` 的等价电子/几何阈值都会改变结论，改动后
+#: 旧 manifest 必须被判过期。故改为「显式模块 + 目录扫描」。
+JUDGMENT_MODULES: tuple[str, ...] = ("verdict.py", "checks.py", "siesta/report.py")
+
+#: 整目录扫描的判定源码（``junction/*.py``，含 landauer/self_energy…）。
+JUDGMENT_SOURCE_DIRS: tuple[str, ...] = ("junction",)
+
+_PACKAGE_ROOT = Path(__file__).resolve().parent
+
+
+def judgment_sources() -> tuple[Path, ...]:
+    """参与指纹的源文件（按相对路径排序，缺失的跳过）。
+
+    路径用相对 ``smj/`` 包根的形式写进摘要，跨机器/跨安装位置稳定。
+    """
+    found: dict[str, Path] = {}
+    for rel in JUDGMENT_MODULES:
+        path = _PACKAGE_ROOT / rel
+        if path.is_file():
+            found[path.relative_to(_PACKAGE_ROOT).as_posix()] = path
+    for rel_dir in JUDGMENT_SOURCE_DIRS:
+        directory = _PACKAGE_ROOT / rel_dir
+        if not directory.is_dir():
+            continue
+        for path in directory.rglob("*.py"):
+            rel = path.relative_to(_PACKAGE_ROOT).as_posix()
+            found[rel] = path
+    return tuple(found[key] for key in sorted(found))
+
+
+def _read_bytes(path: Path) -> bytes:
+    """读源码字节；独立成函数，测试可 monkeypatch 它证明指纹对单字节敏感。"""
+    return path.read_bytes()
 
 
 @lru_cache(maxsize=1)
 def judgment_fingerprint() -> str:
-    """返回判定实现（criteria/validate/verdict 源码）的 sha256。
+    """返回判定实现的 sha256（显式模块 + ``junction/`` 整目录）。
 
     manifest 里保存这个指纹，报告重跑时据此判断"旧判定是否仍由当前代码
     产生"。仅比较 ``generated_at`` 不够：同一份 manifest 可能由判据已变化的
     新版本复用，从而把旧结论（例如 passed）原样发布出去。
 
-    指纹覆盖实际决定判定的三个模块；任一文件变化都会让旧 manifest 过期。
-    读不到某个源文件时退化为已读文件之和，不抛错（打包/冻结环境）。
+    读不到某个源文件时退化为"已读文件之和 + <unreadable>"，不抛错（打包/冻结
+    环境）。改了判据源码后调用方无需手动清缓存：报告进程每次重新导入本模块，
+    lru_cache 只避免单次运行内重复哈希；测试里可显式 ``cache_clear()``。
     """
     digest = hashlib.sha256()
     digest.update(JUDGMENT_SCHEMA.encode("ascii"))
-    sources: dict[str, Path] = {str(Path(__file__).resolve()): Path(__file__)}
-    for module_name in ("criteria", "validate"):
-        try:
-            module = __import__("smj.junction.%s" % module_name,
-                                fromlist=[module_name])
-            path = Path(getattr(module, "__file__", ""))
-        except Exception:  # noqa: BLE001 - 指纹不能成为导入失败的替罪羊
-            continue
-        if path.is_file():
-            sources[str(path.resolve())] = path
-    for key in sorted(sources):
-        source = sources[key]
+    for path in judgment_sources():
         digest.update(b"\0")
-        digest.update(source.name.encode("utf-8"))
+        digest.update(path.relative_to(_PACKAGE_ROOT).as_posix().encode("utf-8"))
         digest.update(b"\0")
         try:
-            digest.update(source.read_bytes())
+            digest.update(_read_bytes(path))
         except OSError:
             digest.update(b"<unreadable>")
     return digest.hexdigest()

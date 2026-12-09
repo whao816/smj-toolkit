@@ -48,6 +48,22 @@ jobs:
       - name: PROVENANCE.json must match kernel files on disk
         run: python scripts/gen_junction_provenance.py --check
 
+  docs:
+    name: generated reference doc (docs/reference.md vs code)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install package
+        # 只读代码结构（CLI / dataclass / 判据注册表），不需要 dev extras
+        run: python -m pip install -e .
+      - name: docs/reference.md must be regenerated after contract changes
+        # 改了默认值/子命令/判据而不跑 gen_docs.py 时在这里红，报出第一处差异行号
+        run: python scripts/gen_docs.py --check
+
   demo:
     name: demo spectra regression (G/G0, S, ZT)
     runs-on: ubuntu-latest

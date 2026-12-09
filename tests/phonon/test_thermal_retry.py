@@ -271,7 +271,7 @@ def test_array_script_summarises_convergence_at_finalize():
     assert "--allow-missing" in text
 
 
-def test_array_publishes_only_after_all_expected_retry_slots(workdir):
+def test_array_publishes_only_after_all_expected_retry_slots(workdir, bash_exe):
     import os
     from pathlib import Path
     import shlex
@@ -282,13 +282,7 @@ def test_array_publishes_only_after_all_expected_retry_slots(workdir):
     from smj.phonon.fc import make_displacements
     from smj.stages._thermal_common import template_path
 
-    bash = shutil.which("bash")
-    if os.name == "nt" and shutil.which("git"):
-        bundled = Path(shutil.which("git")).parent.parent / "bin" / "bash.exe"
-        if bundled.is_file():
-            bash = str(bundled)
-    if not bash:
-        pytest.skip("requires bash to execute the array script")
+    bash = bash_exe
     stage = workdir.resolve()
     (stage / "control.in").write_text("", encoding="utf-8")
     (stage / "geometry.in").write_text("atom 0 0 0 Au\n", encoding="utf-8")

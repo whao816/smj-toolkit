@@ -27,9 +27,9 @@ def tiny_hsx(path, *, element="Au", z=0., spin=1):
     path.write_bytes(b"".join(data))
 
 
-def test_hsx_rejects_cut_overlap_and_wrong_species(tmp_path):
+def test_hsx_rejects_cut_overlap_and_wrong_species(workdir):
     from smj.siesta.io import inspect_hsx
-    p = tmp_path / "electrode.HSX"
+    p = workdir / "electrode.HSX"
     tiny_hsx(p)
     assert inspect_hsx(p, geom(), "unpolarized")["fermi_ev"] == pytest.approx(-3.4014, abs=1e-4)
     with pytest.raises(StageError, match="uncoupled"):
@@ -70,19 +70,21 @@ def test_rejects_mismatched_periodic_transverse_meshes():
         validate_settings({"electrode_kgrid": [2,3,12], "device_kgrid": [2,2,1]})
 
 
-def test_stage_script_records_failure_and_validates_scheduler_values(tmp_path):
+def test_stage_script_records_failure_and_validates_scheduler_values(workdir):
     from smj.siesta.stages import write_script
     cluster = SimpleNamespace(ntasks=2, partition="gpu1", mem=None, gres="gpu:1",
                               time_limit=None, account=None, qos=None)
     ctx = SimpleNamespace(config=SimpleNamespace(cluster=cluster))
-    script = write_script(ctx, tmp_path, "molecule_opt", ["siesta molecule.fdf"], ["molecule.XV"])
+    script = write_script(ctx, workdir, "molecule_opt", ["siesta molecule.fdf"], ["molecule.XV"])
     assert ".dsh_done" in script.read_text() and "set -e" in script.read_text()
     cluster.partition = "gpu1\nexit 0"
     with pytest.raises(ConfigError):
-        write_script(ctx, tmp_path, "molecule_opt", [], [])
+        write_script(ctx, workdir, "molecule_opt", [], [])
 
 
 def _context(root):
+    from pathlib import Path
+    root = Path(root).resolve()
     from smj.config import MoleculeConfig, ElectrodeConfig, ClusterConfig
     cfg = SimpleNamespace(molecule=MoleculeConfig(), electrode=ElectrodeConfig(strip_thiol_h=False),
                           cluster=ClusterConfig(), siesta={
@@ -194,9 +196,9 @@ def test_layer_screening_orders_both_sides_from_the_lead_surface():
     assert missing["status"] == "unverified" and "layer map" in missing["reason"]
 
 
-def test_electrode_collect_extracts_mulliken_bulk_reference(tmp_path):
+def test_electrode_collect_extracts_mulliken_bulk_reference(workdir):
     from smj.siesta.stages import STAGES
-    ctx = _context(tmp_path)
+    ctx = _context(workdir)
     stage = STAGES["siesta_electrode"]
     d = ctx.stage_dir(stage.name)
     stage.prepare(ctx, d)
@@ -206,20 +208,20 @@ def test_electrode_collect_extracts_mulliken_bulk_reference(tmp_path):
     assert result.results["mulliken_layer_spread_e"] == pytest.approx(0.0)
 
 
-def test_junction_relax_reuses_a_collected_geometry(tmp_path):
+def test_junction_relax_reuses_a_collected_geometry(workdir):
     import shutil
     from smj.siesta.stages import STAGES
-    ctx = _context(tmp_path)
+    ctx = _context(workdir)
     for name in ("molecule_opt", "siesta_electrode", "siesta_junction_relax"):
         stage = STAGES[name]
         d = ctx.stage_dir(name)
         stage.prepare(ctx, d)
         _fixture_output(stage, d)
         stage.collect(ctx, d)
-    source = tmp_path / "siesta_junction_relax"
-    root = tmp_path / "reuse"
+    source = workdir / "siesta_junction_relax"
+    root = workdir / "reuse"
     for name in ("molecule_opt", "siesta_electrode"):
-        shutil.copytree(tmp_path / name, root / name)
+        shutil.copytree(workdir / name, root / name)
     reuse = _context(root)
     reuse.config.siesta["reuse_relax_from"] = str(source)
     stage = STAGES["siesta_junction_relax"]
@@ -231,21 +233,21 @@ def test_junction_relax_reuses_a_collected_geometry(tmp_path):
     assert (d / "final_geometry.json").is_file()
 
 
-def test_transiesta_scf_reuses_a_collected_device(tmp_path):
+def test_transiesta_scf_reuses_a_collected_device(workdir):
     import shutil
     from smj.siesta.stages import STAGES
     from smj.siesta.io import read_json
-    ctx = _context(tmp_path)
+    ctx = _context(workdir)
     for name in ("molecule_opt", "siesta_electrode", "siesta_junction_relax", "transiesta_scf"):
         stage = STAGES[name]
         d = ctx.stage_dir(name)
         stage.prepare(ctx, d)
         _fixture_output(stage, d)
         stage.collect(ctx, d)
-    source = tmp_path / "transiesta_scf"
-    root = tmp_path / "reuse_scf"
+    source = workdir / "transiesta_scf"
+    root = workdir / "reuse_scf"
     for name in ("molecule_opt", "siesta_electrode", "siesta_junction_relax"):
-        shutil.copytree(tmp_path / name, root / name)
+        shutil.copytree(workdir / name, root / name)
     reuse = _context(root)
     reuse.config.siesta["reuse_scf_from"] = str(source)
     stage = STAGES["transiesta_scf"]
@@ -258,15 +260,15 @@ def test_transiesta_scf_reuses_a_collected_device(tmp_path):
     assert (d / "device.TS.HSX").is_file()
     assert (d / "reuse.json").is_file()
 
-    reuse.config.siesta["reuse_scf_from"] = str(tmp_path / "missing")
+    reuse.config.siesta["reuse_scf_from"] = str(workdir / "missing")
     with pytest.raises(StageError, match="does not contain"):
         stage.collect(reuse, d)
 
 
-def test_complete_producers_reuse_and_receipts(tmp_path):
+def test_complete_producers_reuse_and_receipts(workdir):
     from smj.siesta.stages import STAGES
     from smj.siesta.io import read_json
-    ctx = _context(tmp_path)
+    ctx = _context(workdir)
     for name, stage in STAGES.items():
         d = ctx.stage_dir(name)
         prepared = stage.prepare(ctx, d)
@@ -285,7 +287,7 @@ def test_complete_producers_reuse_and_receipts(tmp_path):
         stage.collect(ctx, scf)
     lead = STAGES["siesta_electrode"]
     ctx.config.siesta["electrode_reuse"] = "siesta_electrode"
-    reused = tmp_path / "reused"
+    reused = workdir / "reused"
     assert lead.prepare(ctx, reused).local_only
     assert lead.collect(ctx, reused).results["source"] == str(ctx.stage_dir("siesta_electrode"))
     ctx.config.siesta["mesh_cutoff_ry"] = 501
@@ -293,10 +295,10 @@ def test_complete_producers_reuse_and_receipts(tmp_path):
         lead.prepare(ctx, reused)
 
 
-def test_missing_restart_data_rejected_even_with_valid_receipt(tmp_path):
+def test_missing_restart_data_rejected_even_with_valid_receipt(workdir):
     from smj.siesta.stages import STAGES
     from smj.siesta.io import sha
-    ctx = _context(tmp_path)
+    ctx = _context(workdir)
     stage = STAGES["siesta_electrode"]
     d = ctx.stage_dir(stage.name)
     stage.prepare(ctx, d)

@@ -215,8 +215,26 @@ def validate_junction_run(run_dir, task_card=None, results=None, system=None,
                                         '** ERROR **', '!ERROR!', '!!!ERROR')):
             checks.append(_err('aims_scf', True,
                                 'FHI-aims 输出含失败标记(SCF 未收敛/异常): 不得静默降级, 见 caselib 24-§smj-2'))
+        elif 'Have a nice day.' not in aims_text:
+            # 2026-12-09（故障注入）: 只有 "Present geometry is converged."、没有
+            # 正常结束标记的日志是被截断/被杀进程的产物, 不能当成 SCF 已完成。
+            checks.append(_err('aims_scf', False,
+                                "aims.out 缺正常结束标记 'Have a nice day.'(日志截断/进程异常退出), "
+                                '不能证明 SCF 完成'))
         else:
             checks.append(_ok('aims_scf', True, 'aims.out 存在且无失败标记(SCF 完成)'))
+        # 2026-12-09 (m02283 ②): scf_converged 以前只有注册行、由阶段 collect 闸门兜着;
+        # 这里按 SCF 专属标记显式发射, 报告读者不必依赖"闸门"想象。
+        scf_bad = [m for m in ('SCF is not yet converged', 'maximum number of scf iterations',
+                               '** ERROR **', '!ERROR!', '!!!ERROR') if m in aims_text]
+        if scf_bad:
+            checks.append(_err('scf_converged', scf_bad,
+                               'aims.out 含 SCF 失败标记: %s' % ', '.join(scf_bad)))
+        else:
+            checks.append(_ok('scf_converged', True,
+                              'aims.out 无 SCF 失败标记(FHI-aims SCF 完成)'))
+    else:
+        checks.append(_na('scf_converged', '没有 aims.out（SIESTA 链由 siesta 报告另行判定）'))
     te = _find_artifact(run_dir, 'TE.dat')
     if te is not None:
         try:
@@ -425,6 +443,20 @@ def validate_junction_geometry(run_dir, metadata=None, geometry=None) -> dict:
           if 1 <= int(i) <= n]
     re_ = [int(i) for i in (metadata.get('right_electrode_indices') or [])
            if 1 <= int(i) <= n]
+    # 2026-12-09 (m02283 ②): electrodes_disjoint 以前只有注册行; 这里按电极整体
+    # 索引（含 tip）显式发射, 与 AITRANSS 的 "LEFT and RIGHT electrodes share
+    # the same atoms" 语义对齐。
+    if le and re_:
+        shared = sorted(set(le) & set(re_))
+        if shared:
+            checks.append(_err('electrodes_disjoint', shared[:8],
+                               '左右电极索引相交: %s —— AITRANSS 会报 '
+                               'LEFT and RIGHT electrodes share the same atoms' % shared[:8]))
+        else:
+            checks.append(_ok('electrodes_disjoint', len(le) + len(re_),
+                              '左右电极索引不相交(左 %d / 右 %d)' % (len(le), len(re_))))
+    else:
+        checks.append(_na('electrodes_disjoint', 'metadata 缺 left/right_electrode_indices'))
     if len(le) >= 3 and len(re_) >= 3:
         cl = [sum(atoms[i - 1][k] for i in le) / len(le) for k in range(3)]
         cr = [sum(atoms[i - 1][k] for i in re_) / len(re_) for k in range(3)]
@@ -447,7 +479,8 @@ def validate_junction_geometry(run_dir, metadata=None, geometry=None) -> dict:
             a = atoms[int(idx) - 1][:3]
             return (a[ax] - mid[ax]) * u_ax
 
-        wrong = [i for i in L if side(i) >= 0] + [i for i in R if side(i) <= 0]
+        wrong = ([i for i in L if 1 <= int(i) <= n and side(i) >= 0]
+                 + [i for i in R if 1 <= int(i) <= n and side(i) <= 0])
         axis_name = 'xyz'[ax]
         if wrong:
             checks.append(_err('junction_geom_surface_side',
@@ -504,6 +537,7 @@ def validate_junction_geometry(run_dir, metadata=None, geometry=None) -> dict:
                  'electrode_element': element, 'anchor_element': anchor_el,
                  'anchor_indices': anchor_indices}
         lo, hi = AU_S_BAND
+        au_s_applicable = anchor_el == 'S' and element == 'Au' and chemistry == 'thiolate'
         if anchor_el != 'S':
             checks.append(_ok('junction_geom_anchor_aus', value,
                               '%s%d-%s%d = %.4f A；锚定原子为 %s（非 S），2.40–2.44 A 硫醇盐'
@@ -515,14 +549,22 @@ def validate_junction_geometry(run_dir, metadata=None, geometry=None) -> dict:
                               '仅按 Au 标定，本体系只报告接触距离、不作偏离判定'
                               % (si, element, ai, dmin, element)))
         elif chemistry == 'thiolate':
+            # 2026-12-09 (m02283 ②): au_s_bond 是注册判据(physical/warn, 2.40–2.44 A),
+            # 以前只有 junction_geom_anchor_aus 间接覆盖; 有源带适用时显式发射同名 check。
             if lo <= dmin <= hi:
                 checks.append(_ok('junction_geom_anchor_aus', value,
                                   'S%d-Au%d = %.4f A 落在有源带 %.2f-%.2f A (Thygesen 2005 p.12; '
                                   'Jackson 2009)' % (si, ai, dmin, lo, hi)))
+                checks.append(_ok('au_s_bond', round(dmin, 4),
+                                  'S%d-Au%d = %.4f A 落在 2.40–2.44 A 有源带(Jackson 2009)'
+                                  % (si, ai, dmin)))
             else:
                 checks.append(_warn('junction_geom_anchor_aus', value,
                                     'S%d-Au%d = %.4f A 偏离有源带 %.2f-%.2f A(仅方向性: 两锚点均为'
                                     '表面/金字塔配位, 不覆盖单 Au 低配位)' % (si, ai, dmin, lo, hi)))
+                checks.append(_warn('au_s_bond', round(dmin, 4),
+                                    'S%d-Au%d = %.4f A 偏离 2.40–2.44 A 有源带(仅方向性, '
+                                    '不覆盖单 Au 低配位)' % (si, ai, dmin)))
         elif chemistry in ('thioether', 'thiol'):
             kind = '硫醚(-S-)' if chemistry == 'thioether' else '完整硫醇(-SH)'
             if dmin <= AU_S_CONTACT_MAX:
@@ -539,10 +581,15 @@ def validate_junction_geometry(run_dir, metadata=None, geometry=None) -> dict:
             checks.append(_ok('junction_geom_anchor_aus', value,
                               'S%d-Au%d = %.4f A；锚定化学未识别，未套用 2.40–2.44 A 硫醇盐判据带'
                               % (si, ai, dmin)))
+        if not au_s_applicable:
+            checks.append(_na('au_s_bond',
+                              '锚定不是 S–Au 硫醇盐（anchor=%s, metal=%s, chemistry=%s）: '
+                              '2.40–2.44 A 有源带不适用' % (anchor_el, element, chemistry)))
     else:
         checks.append(_warn('junction_geom_anchor_aus', None,
                             '无法识别锚定原子（metadata 缺 linker 索引且结构里没有 S）或电极金属 %s'
                             % element))
+        checks.append(_na('au_s_bond', '无法识别锚定原子或电极金属: 2.40–2.44 A 有源带不适用'))
 
     # 附: 电极沿输运轴延伸量(info; 下限 N 待定, 见 v0.4 §6, 不设硬阈值)
     if lk and rk and 1 <= int(lk) <= n and 1 <= int(rk) <= n:

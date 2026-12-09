@@ -55,6 +55,15 @@ MAX_HASH_BYTES = 128 * 1024 * 1024
 #: legacy run 没有 run_spec.json 时，collect 观测到的远端软件版本落到这里。
 SOFTWARE_OBSERVED_FILE = "software_observed.json"
 
+#: 已回归验证过"A 链 fail-closed marker"的 FHI-aims 版本（2026-12-09, m02283 ④）。
+#: 判据依赖 aims.out 里三句英文 marker（"Have a nice day." /
+#: "Present geometry is converged." / "Present geometry is not yet converged."）。
+#: 换版本后措辞若变化，会从"误杀"变成"静默漏判"；所以 results 里必须记版本，
+#: 不在白名单时给 warning，提示人工核对 marker。新增已验证版本只需加一项。
+KNOWN_AIMS_VERSIONS: dict[str, str] = {
+    "221103": "2026-12-09 按 demo/2CN-656-4-thiomethylphenyl 的三个 aims.out 回归验证：三个 marker 齐备",
+}
+
 _AIMS_VERSION_RE = re.compile(r"FHI-aims version\s*:\s*(\S+)")
 _AIMS_UUID_RE = re.compile(r"aims_uuid\s*:\s*(\S+)")
 _AIMS_COMMIT_RE = re.compile(r"Commit number\s*:\s*(\S+)")
@@ -121,16 +130,37 @@ def canonical_json(payload: Any) -> str:
                       ensure_ascii=False, allow_nan=False)
 
 
-def hash_stage_inputs(paths: Iterable[str | Path]) -> dict[str, str]:
-    """把 prepare 的输入文件哈希成 ``{名字: sha256}``（缺失/超限的跳过）。
+def _missing_input(path: Path, *, max_bytes: int) -> dict[str, Any]:
+    """为无法哈希的输入生成 ``{name,size,reason}``（2026-12-09, m02283 ③）。"""
+    try:
+        if not path.is_file():
+            return {"name": path.name, "size": None, "reason": "missing"}
+        size = path.stat().st_size
+        if size > max_bytes:
+            return {"name": path.name, "size": size, "reason": "oversize"}
+        return {"name": path.name, "size": size, "reason": "unreadable"}
+    except OSError:
+        return {"name": path.name, "size": None, "reason": "unreadable"}
+
+
+def hash_stage_inputs(paths: Iterable[str | Path], *,
+                      max_bytes: int = MAX_HASH_BYTES,
+                      missing: list[dict[str, Any]] | None = None) -> dict[str, str]:
+    """把 prepare 的输入文件哈希成 ``{名字: sha256}``。
 
     键用文件名；同名不同内容时改用 ``父目录名/文件名``，保证不会互相覆盖。
+
+    2026-12-09 (m02283 ③)：缺失/超限/不可读的输入**不再静默跳过** —— 传了
+    ``missing`` 时追加 ``{name,size,reason}``（reason=missing|oversize|unreadable），
+    由 runner 写进 ``state.json`` 的 ``inputs_hash_missing`` 并在报告里可见。
     """
     out: dict[str, str] = {}
     for raw in paths or ():
         path = Path(raw)
-        digest = sha256_file(path)
+        digest = sha256_file(path, max_bytes=max_bytes)
         if digest is None:
+            if missing is not None:
+                missing.append(_missing_input(path, max_bytes=max_bytes))
             continue
         key = path.name
         if key in out and out[key] != digest:
@@ -140,10 +170,11 @@ def hash_stage_inputs(paths: Iterable[str | Path]) -> dict[str, str]:
 
 
 def hash_stage_outputs(stage_dir: str | Path, artifacts: Iterable[str], *,
-                       missing: list[str] | None = None) -> dict[str, str]:
+                       missing: list[str] | None = None,
+                       max_bytes: int = MAX_HASH_BYTES) -> dict[str, str]:
     """把 collect 声明的产物哈希成 ``{相对名: sha256}``。
 
-    缺件或超过 ``MAX_HASH_BYTES`` 的文件无法哈希：旧实现静默省略，``outputs_sha256``
+    缺件或超过哈希上限的文件无法哈希：旧实现静默省略，``outputs_sha256``
     看起来"全都核过"，实际有洞。现在把名字追加到 ``missing``（由调用方写进
     state 的 ``output_hash_missing`` 与 note），让缺失可见。
     """
@@ -154,7 +185,7 @@ def hash_stage_outputs(stage_dir: str | Path, artifacts: Iterable[str], *,
         path = Path(name)
         if not path.is_absolute():
             path = root / path
-        digest = sha256_file(path)
+        digest = sha256_file(path, max_bytes=max_bytes)
         if digest is not None:
             out[name] = digest
         elif missing is not None:
@@ -193,6 +224,8 @@ def config_to_dict(config: Any) -> dict[str, Any]:
         "paths": _jsonable(config.paths),
         "review": _jsonable(config.review),
     }
+    if getattr(config, "provenance", None) is not None:
+        data["provenance"] = _jsonable(config.provenance)
     if config.transport.backend == "transiesta":
         data["siesta"] = _jsonable(config.siesta)
     else:
@@ -626,6 +659,25 @@ def parse_aims_versions(text: str) -> dict[str, Any]:
     return result
 
 
+def aims_version_warning(software: Mapping[str, Any] | None) -> str | None:
+    """A 链 fail-closed 的 marker 兼容性提示（2026-12-09, m02283 ④）。
+
+    返回 ``None`` 表示版本在已验证白名单内；否则返回一句写进 results note /
+    stage 日志的说明。判据不因此改变（marker 缺失依旧 StageError），这里只是让
+    "换版本后静默漏判"变成可见的 warning。
+    """
+    version = str((software or {}).get("version") or "").strip()
+    if not version:
+        return ("未解析到 FHI-aims 版本（aims.out 头部没有 'FHI-aims version:'）；"
+                "判定依赖英文 marker（Have a nice day / Present geometry is converged），"
+                "请人工核对本版本措辞一致")
+    if version in KNOWN_AIMS_VERSIONS:
+        return None
+    return ("FHI-aims 版本 %s 未在已验证白名单 %s 内；判据依赖英文 marker，"
+            "换版本后措辞变化会造成静默漏判，请用 tests/data/aims_logs 回归或人工核对"
+            % (version, ", ".join(sorted(KNOWN_AIMS_VERSIONS))))
+
+
 def parse_aitranss_versions(text: str) -> dict[str, Any]:
     """从 ``te.out`` 头部解析 aitranss 版本与编译信息。"""
     head = "\n".join(text.splitlines()[:80])
@@ -921,6 +973,8 @@ __all__ = [
     "ensure_run_spec",
     "verify_parent_geometry",
     "SOFTWARE_OBSERVED_FILE",
+    "KNOWN_AIMS_VERSIONS",
+    "aims_version_warning",
     "parse_aims_versions",
     "parse_aitranss_versions",
     "record_observed_software",

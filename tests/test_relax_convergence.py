@@ -89,8 +89,8 @@ def _seed(stage_dir: Path, *, log_tail: str | None, next_step: bool = True) -> N
         ' "anchor_element": "S"}', encoding="utf-8")
 
 
-def _collect(tmp_path: Path, *, log_tail: str | None, next_step: bool = True):
-    run_dir = tmp_path / "run"
+def _collect(root: Path, *, log_tail: str | None, next_step: bool = True):
+    run_dir = root / "run"
     stage_dir = run_dir / "aims_tip_relax"
     _seed(stage_dir, log_tail=log_tail, next_step=next_step)
     return AimsTipRelaxStage().collect(_Ctx(run_dir), stage_dir)

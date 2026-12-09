@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import functools
 import importlib
 import inspect
 import json
@@ -42,6 +43,7 @@ from . import __version__
 from .config import DEFAULT_CONFIG_NAME, MODES, RunConfig, load_config, write_default_config
 from .engines import engine_for_config
 from .errors import SmjError, TransportError
+from .lock import run_lock
 from .remote import SMJ_STAGE_SCRIPTS
 from .resources import hhmmss
 from .runner import StageOutcome, StageRunner, lazy_stage_getter
@@ -235,6 +237,31 @@ def _make_runner(args: argparse.Namespace, config: RunConfig) -> StageRunner:
         stage_getter=getattr(args, "stage_getter", None),
         force=bool(getattr(args, "force", False)),
     )
+
+
+def _run_lock_dir(args: argparse.Namespace, config: RunConfig) -> Path:
+    """锁的目标必须和 StageRunner 实际使用的 run 目录一致（``--run-dir`` 优先）。"""
+    override = getattr(args, "run_dir", None)
+    return Path(override).resolve() if override else Path(config.run_dir)
+
+
+def _locked_run(func: Callable[..., int]) -> Callable[..., int]:
+    """把「读配置 → 锁 run → 执行」包成原子段（2026-12-08 工程化 W1）。
+
+    ``StageRunner`` 的「查状态 → 改状态 → 提交」跨进程不是原子的：两个终端
+    同时 ``smj stage <name> --run`` 会各自 sbatch 一次。锁放在 handler 外层，
+    prepare/submit/wait/collect/run 全部动作都在同一把锁里；同进程内可重入，
+    所以 ``stage --run`` 再调 ``runner.run`` 不会自锁。
+    """
+
+    @functools.wraps(func)
+    def wrapper(args: argparse.Namespace, config: RunConfig | None = None) -> int:
+        if config is None:
+            config = _load_config(args)
+        with run_lock(_run_lock_dir(args, config)):
+            return func(args, config=config)
+
+    return wrapper
 
 
 def _state_for(config: RunConfig) -> tuple[RunLayout, RunState]:
@@ -654,8 +681,9 @@ def cmd_preflight(args: argparse.Namespace) -> int:
     return EXIT_OK if ok else EXIT_FAILED
 
 
-def cmd_stage(args: argparse.Namespace) -> int:
-    config = _load_config(args)
+@_locked_run
+def cmd_stage(args: argparse.Namespace, config: RunConfig | None = None) -> int:
+    config = config or _load_config(args)
     stage = normalize_stage(args.stage)
     action = "run"
     for name in ("prepare", "submit", "wait", "collect", "run"):
@@ -979,14 +1007,15 @@ def _cmd_thermal_retry(args, config, runner, names) -> int:
     return EXIT_OK
 
 
-def cmd_thermal(args: argparse.Namespace) -> int:
+@_locked_run
+def cmd_thermal(args: argparse.Namespace, config: RunConfig | None = None) -> int:
     """声子热导链：``thermal_device`` → ``thermal_relax`` → ``thermal_fc`` →
     ``thermal_analyze``。
 
     独立于六阶段电子链（方案 D12）：``smj run`` / ``smj plan`` / ``smj status``
     的默认输出里看不到它，只有这一条命令能推进它。
     """
-    config = _load_config(args)
+    config = config or _load_config(args)
     thermal = getattr(config, "thermal", None)
     if thermal is None or not thermal.enabled:
         raise SmjError(
@@ -1114,8 +1143,9 @@ def cmd_thermal(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def cmd_run(args: argparse.Namespace) -> int:
-    config = _load_config(args)
+@_locked_run
+def cmd_run(args: argparse.Namespace, config: RunConfig | None = None) -> int:
+    config = config or _load_config(args)
     start = args.from_stage or args.stage
     end = args.to_stage or args.stage
     names = stage_range(start, end, backend=config.transport.backend,
@@ -1352,8 +1382,9 @@ def cmd_analyze(args: argparse.Namespace) -> int:
 
 
 def cmd_plot(args: argparse.Namespace) -> int:
-    """统一版式画 T(E)：单条 -> 一张图；多个 input -> 同坐标系叠加。"""
-    from .plotting import plot_te, plot_te_multi, resolve_te
+    """统一版式画 T(E)：单条 -> 一张图；多个 input -> 默认同坐标系叠加，
+    ``--layout panels`` 时每个 run 一个 panel（(a)(b)…，带 T(E_F)/G/G0 注释）。"""
+    from .plotting import plot_te, plot_te_compare, plot_te_multi, resolve_te
 
     sources = [str(item) for item in (args.inputs or [])]
     if not sources:
@@ -1371,18 +1402,49 @@ def cmd_plot(args: argparse.Namespace) -> int:
         # 而命令仍退出 0。叠加图的标签必须与输入一一对应，否则拒绝画。
         raise SmjError("--labels 给了 %d 个标签，但有 %d 条输入；请按输入顺序逐一给出（或省略 --labels）"
                        % (len(labels), len(te_files)))
+    layout = getattr(args, "layout", "overlay")
     out = args.out
     if out is None:
-        base = Path(sources[0])
-        if not base.is_dir():
-            base = te_files[0].parent
-        out = base / ("T_E.png" if len(te_files) == 1 else "T_E_overlay.png")
-    common = dict(scale=args.scale, figsize=args.figsize, formats=formats, dpi=args.dpi,
+        if layout == "panels" and len(te_files) > 1:
+            # 并排对比图落在第一个 run 的 junction_analyze/（与单条主图同目录）
+            first = te_files[0]
+            run = first.parent.parent if first.parent.name == "aitranss_te" else first.parent
+            out = run / "junction_analyze" / "T_E_overlay.png"
+        else:
+            base = Path(sources[0])
+            if not base.is_dir():
+                base = te_files[0].parent
+            out = base / ("T_E.png" if len(te_files) == 1 else "T_E_overlay.png")
+    figsize = args.figsize or "single"
+    common = dict(scale=args.scale, figsize=figsize, formats=formats, dpi=args.dpi,
                   xlim=args.xlim, ylim=args.ylim, title=args.title, panel=args.panel,
                   spin=args.spin)
+    extra_paths: list[str] = []
     if len(te_files) == 1:
         meta = plot_te(te_files[0], out, label=args.label, annotate=not args.no_annotate,
                        **common)
+    elif layout == "panels":
+        if args.spin and args.spin != "auto":
+            raise SmjError("并排对比模式（--layout panels）不支持 --spin：请对单个 TE.dat 单独出图，"
+                           "或去掉 --spin 画总透射")
+        meta = plot_te_compare(
+            list(zip(te_files, labels or [None] * len(te_files))), out,
+            scale=args.scale,
+            figsize=args.figsize or "double",
+            formats=formats, dpi=args.dpi,
+            xlim=args.xlim, ylim=args.ylim, panel=args.panel or "a",
+            annotate=not args.no_annotate)
+        if args.out is None:
+            # 每个输入 run 的 junction_analyze 各放一份同样的对比图，run 目录自洽
+            from shutil import copyfile
+
+            for te in te_files[1:]:
+                run = te.parent.parent if te.parent.name == "aitranss_te" else te.parent
+                for produced in meta["paths"]:
+                    target = run / "junction_analyze" / Path(produced).name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    copyfile(produced, target)
+                    extra_paths.append(str(target))
     else:
         if args.spin and args.spin != "auto":
             # plot_te_multi 没有 spin 参数；旧代码把 --spin 从 common 里悄悄删掉，
@@ -1393,16 +1455,19 @@ def cmd_plot(args: argparse.Namespace) -> int:
         multi = {k: v for k, v in common.items() if k != "spin"}
         meta = plot_te_multi(list(zip(te_files, labels or [None] * len(te_files))),
                              out, **multi)
-    payload = {"paths": meta["paths"], "points": meta.get("points"),
+    payload = {"paths": meta["paths"] + extra_paths, "points": meta.get("points"),
                "scale": meta["scale"], "style_version": meta["style_version"],
-               "spin": meta.get("spin"), "channels": meta.get("channels")}
+               "spin": meta.get("spin"), "channels": meta.get("channels"),
+               "layout": meta.get("layout", "overlay"), "panels": meta.get("panels")}
     if args.json:
         _emit_json(payload)
     else:
-        print("图已写入: %s" % ", ".join(meta["paths"]))
+        print("图已写入: %s" % ", ".join(payload["paths"]))
         print("  scale=%s  style=%s" % (meta["scale"], meta["style_version"]))
         if len(te_files) == 1:
             print("  spin=%s  channels=%s" % (meta.get("spin"), meta.get("channels")))
+        elif meta.get("layout") == "panels":
+            print("  layout=panels  panels=%s" % meta.get("panels"))
     return EXIT_OK
 
 
@@ -2037,7 +2102,8 @@ def build_parser() -> argparse.ArgumentParser:
     plot = subparsers.add_parser(
         "plot", help="按统一版式画 T(E) 图",
         description="统一版式（文献式）：四边框、刻度朝内、E_F 虚线、log 纵轴、"
-                    "panel 角标。可给 TE.dat / run 目录 / 多个输入叠加。")
+                    "panel 角标。可给 TE.dat / run 目录 / 多个输入叠加；"
+                    "多输入加 --layout panels 改为每个 run 一个 panel 的并排对比。")
     _add_common(plot)
     plot.add_argument("inputs", nargs="*", metavar="PATH",
                       help="TE.dat、run 目录或阶段目录（缺省用 -c 配置的 run）")
@@ -2046,7 +2112,8 @@ def build_parser() -> argparse.ArgumentParser:
     plot.add_argument("--scale", choices=("log", "linear"), default="log",
                       help="纵轴刻度（默认 log）")
     plot.add_argument("--figsize", choices=("single", "double", "wide"),
-                      default="single", help="成图尺寸（默认 single，单栏）")
+                      default=None, help="成图尺寸（单条/叠加默认 single；"
+                                         "--layout panels 多 panel 缺省 double）")
     plot.add_argument("--formats", default="png,pdf", metavar="LIST",
                       help="导出格式，逗号分隔（默认 png,pdf）")
     plot.add_argument("--dpi", type=float, default=600, help="位图分辨率（默认 600）")
@@ -2059,6 +2126,10 @@ def build_parser() -> argparse.ArgumentParser:
                       help="单条曲线的图例标签（不给则无图例）")
     plot.add_argument("--labels", default=None, metavar="A,B,C",
                       help="多条曲线叠加时的图例标签（逗号分隔）")
+    plot.add_argument("--layout", choices=("overlay", "panels"), default="overlay",
+                      help="多个 input 时的排布：overlay 同一坐标系叠加（默认）；"
+                           "panels 每个 run 一个 panel（(a)(b)…，各自带 T(E_F)/G/G0 注释），"
+                           "缺省写到每个 run 的 junction_analyze/T_E_overlay.png")
     plot.add_argument("--spin", choices=("auto", "mean", "channels", "polarization"),
                       default="auto",
                       help="自旋通道画法（默认 auto：TE.dat 有 α/β 两列时出双 panel）")

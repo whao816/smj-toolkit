@@ -160,12 +160,8 @@ def test_prepare_b_ships_all_three_helpers(workdir, capsys):
     ("smj-runs/Au-B/lead_fc", False),  # fc is a link to an external directory
     ("smj-runs/link/lead_fc", False),  # whole run is linked outside smj-runs
 ])
-def test_lead_cluster_workdir(workdir, location, allowed):
-    bash = shutil.which("bash")
-    if os.name == "nt" and shutil.which("git"):
-        bash = Path(shutil.which("git")).parents[1] / "bin/bash.exe"
-    if not bash or not Path(bash).is_file():
-        pytest.skip("requires bash to execute the Slurm script")
+def test_lead_cluster_workdir(workdir, bash_exe, location, allowed):
+    bash = bash_exe
     home = workdir.resolve()
     stage = home / location
     if "Au-B" in location or "/link/" in location:

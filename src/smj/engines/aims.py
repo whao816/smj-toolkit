@@ -15,7 +15,7 @@ from ..junction.geometry import read_aims_geometry, read_xyz, write_xyz
 from ..junction.inputs import make_aims_molecule_opt_input
 from ..checks import check_geometry, total_electrons
 from ..errors import StageError
-from ..provenance import parse_aims_versions, record_observed_software
+from ..provenance import aims_version_warning, parse_aims_versions, record_observed_software
 from ..spin import describe_spin_constraint, record_initial_charge, write_initial_charges
 from . import Engine, EngineCollected, EnginePrepared, register
 
@@ -304,6 +304,14 @@ class AimsEngine(Engine):
             getattr(ctx.config.molecule, "opt_functional", "pbe"),
             getattr(ctx.config.molecule, "opt_basis", "light")))
         software = parse_aims_versions(text)
+        # 2026-12-09 (m02283 ④)：判据依赖英文 marker；版本不在已验证白名单时
+        # 记 warning（不改变判定），避免换 FHI-aims 版本后静默漏判。
+        marker_warning = aims_version_warning(software)
+        if marker_warning:
+            if software:
+                software["marker_compatibility"] = "unverified"
+        elif software:
+            software["marker_compatibility"] = "known"
         run_dir = getattr(getattr(ctx, "layout", None), "run_dir", stage_dir.parent)
         record_observed_software(run_dir, stage, software)
         results = {
@@ -408,6 +416,8 @@ class AimsEngine(Engine):
                          % results["molecule_opt"]["frontier_orbital_weights_error"])
         if not software:
             notes.append("aims.out 未解析到版本信息（不伪造）")
+        if marker_warning:
+            notes.append(marker_warning)
         return EngineCollected(
             artifacts=["opt.xyz", "aims.out", "geometry.in", "geometry.in.next_step",
                        "control.in", "sub_aims.sh", "input_summary.json"],

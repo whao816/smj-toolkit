@@ -1,0 +1,14 @@
+------------------------------------------------------------
+          Invoking FHI-aims ...
+
+  aims_uuid : TEST-UUID-221103
+  FHI-aims version      : 221103
+  Commit number         : TEST-221103
+
+  Self-consistency cycle converged.
+  Present geometry is not yet converged.
+  Self-consistency cycle converged.
+  Present geometry is converged.
+
+          Have a nice day.
+------------------------------------------------------------

@@ -131,14 +131,21 @@ class ThermalDeviceStage(Stage):
             raise StageError(
                 "thermal_device 分区不完整：器件区 %d + lead %d ≠ 总原子 %d"
                 % (len(device_indices), len(lead_indices), actual))
+        spec = meta.get("spec")
+        try:
+            atoms_per_layer = int(spec["in_plane"][0]) * int(spec["in_plane"][1])
+            layers_per_side = int(spec["electrode_layers"])
+        except (KeyError, TypeError, IndexError, ValueError):
+            raise StageError(
+                "thermal_device 的 device_metadata.json 缺少 spec.in_plane/"
+                "spec.electrode_layers（或不是整数）：无法复算每层原子数与层数") from None
         results = {
             "thermal_device": {
                 "n_atoms": actual,
                 "molecule_atoms": len(meta.get("molecule_indices") or []),
                 "removed_h": meta.get("removed_h"),
-                "atoms_per_layer": (int(meta["spec"]["in_plane"][0])
-                                    * int(meta["spec"]["in_plane"][1])),
-                "layers_per_side": meta["spec"]["electrode_layers"],
+                "atoms_per_layer": atoms_per_layer,
+                "layers_per_side": layers_per_side,
                 "n_device_atoms": len(device_indices),
                 "n_lead_atoms": len(lead_indices),
                 "n_displacements": 6 * len(device_indices),

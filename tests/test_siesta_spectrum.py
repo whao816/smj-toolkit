@@ -30,8 +30,8 @@ def netcdf(path, energy, transmission, *, weights=(0.25, 0.75), unit="Ry",
         left.createVariable("Right.T", "f8", axes)[:] = transmission
 
 
-def test_asymmetric_peak_ry_relative_and_weighted_once(tmp_path):
-    path = tmp_path / "device.TBT.nc"
+def test_asymmetric_peak_ry_relative_and_weighted_once(workdir):
+    path = workdir / "device.TBT.nc"
     netcdf(path, [-0.1, 0., 0.1], [[0., 0., 1.], [0., 0.8, 0.]])
     energy, channels, meta = normalize_spectra([path], "unpolarized")
     np.testing.assert_allclose(energy, [-1.36057, 0., 1.36057], rtol=2e-5)
@@ -39,8 +39,8 @@ def test_asymmetric_peak_ry_relative_and_weighted_once(tmp_path):
     assert meta[0]["k_weights"] == [0.25, 0.75]
 
 
-def test_preaveraged_spectrum_is_not_weighted_again(tmp_path):
-    path = tmp_path / "device.TBT.AV.nc"
+def test_preaveraged_spectrum_is_not_weighted_again(workdir):
+    path = workdir / "device.TBT.AV.nc"
     netcdf(path, [-1., 0., 1.], [0.2, 0.8, 0.4], unit="eV")
     energy, channels, meta = normalize_spectra([path], "unpolarized")
     assert energy.tolist() == [-1., 0., 1.]
@@ -48,17 +48,17 @@ def test_preaveraged_spectrum_is_not_weighted_again(tmp_path):
     assert meta[0]["k_aggregation"] == "already averaged"
 
 
-def test_invalid_negative_transmission_at_one_k_is_detected_before_averaging(tmp_path):
-    path = tmp_path / "device.TBT.nc"
+def test_invalid_negative_transmission_at_one_k_is_detected_before_averaging(workdir):
+    path = workdir / "device.TBT.nc"
     netcdf(path, [-0.1, 0., 0.1], [[-1., 0., 1.], [1., 0.8, 0.]])
     with pytest.raises(StageError, match="negative"):
         normalize_spectra([path], "unpolarized")
 
 
 @pytest.mark.parametrize("error", ["weights", "kgrid", "energy", "missing", "bias"])
-def test_rejects_unmatched_spin_sources(tmp_path, error):
-    up = tmp_path / "device.TBT_UP.nc"
-    down = tmp_path / "device.TBT_DN.nc"
+def test_rejects_unmatched_spin_sources(workdir, error):
+    up = workdir / "device.TBT_UP.nc"
+    down = workdir / "device.TBT_DN.nc"
     netcdf(up, [-.1, .1], [[1., 1.], [1., 1.]])
     if error != "missing":
         netcdf(down, [-.1, .2 if error == "energy" else .1], np.zeros((2, 2)),
@@ -92,7 +92,7 @@ def test_underresolved_temperature_window_is_flagged():
     assert result["warnings"]
 
 
-def test_stages_preserve_raw_and_contact_provenance_and_refuse_stale_outputs(tmp_path):
+def test_stages_preserve_raw_and_contact_provenance_and_refuse_stale_outputs(workdir):
     pytest.importorskip("matplotlib")
     from smj.config import RunConfig, RunInfo
     from smj.context import StageContext
@@ -104,7 +104,7 @@ def test_stages_preserve_raw_and_contact_provenance_and_refuse_stale_outputs(tmp
     config.transport.backend = "transiesta"
     config.transport.temperature = 0
     config.transport.energy_window = (-1., 1., 1.)
-    ctx = StageContext(config, RunLayout(tmp_path), None)
+    ctx = StageContext(config, RunLayout(workdir), None)
     geom, elec, scf, tbt, out = [
         ctx.ensure_stage_dir(s) for s in (
             "siesta_junction_relax", "siesta_electrode", "transiesta_scf",

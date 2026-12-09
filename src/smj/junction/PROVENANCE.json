@@ -3,7 +3,7 @@
   "upstream": "agenticdft/agenticdft/tools/junction",
   "upstream_commit": null,
   "rebuilt_from": "smj_toolkit-0.1.0-py3-none-any.whl（原 wheel 未带 PROVENANCE.json）",
-  "repo_commit": "cb65abf37bfa38c46273b3d6c5536165e6373302",
+  "repo_commit": "86950febbf44b36ddd71b5bff0ac01547a536bfc",
   "files": {
     "__init__.py": {
       "sha256": "4204f46bde3b7fd9837689995a70017b1e2e824089a4ee97fb55134e6dd27aa2",
@@ -30,8 +30,8 @@
       "bytes": 2262
     },
     "criteria.py": {
-      "sha256": "bd6b6032caa24bd5f9e63a35bd64794983398c420f8e67a0d9f3dba62b1a96d7",
-      "bytes": 49179
+      "sha256": "14f0188d532a56599726c66a99cbbf358931271f12dd6f707d78c11a64cf3066",
+      "bytes": 52035
     },
     "demo.py": {
       "sha256": "501fb09f251c197206664e996a10f018f9cc8a61edeb597ce2e464169043e97e",
@@ -58,16 +58,16 @@
       "bytes": 8402
     },
     "inputs.py": {
-      "sha256": "ac768c5e6773e9694cd4153890e89e515f6bffc515d80ce564facb0285754d0a",
-      "bytes": 28574
+      "sha256": "7714c6e63353f7c7901ac8af62714976445721af26985e3d352eba2fb3977a4b",
+      "bytes": 30101
     },
     "jobwait.py": {
       "sha256": "363ee9631278d8a77617dc3b03ac416cc8b256249143870e9dac060514a33aa6",
       "bytes": 9860
     },
     "landauer.py": {
-      "sha256": "470e420343a95fa8700ab1e55e2a8ff62b04c78ac95301e2bf5c3fd2df2b5eb6",
-      "bytes": 12675
+      "sha256": "36bc0bca70ee4e4ef7827494247e6ae687d86064a76495beba433e6f4d6221ca",
+      "bytes": 12947
     },
     "manifest.py": {
       "sha256": "763abcf561b856fec24d174cab64475316721e34aa99d7464390d792c4e0bca6",
@@ -134,8 +134,8 @@
       "bytes": 1577
     },
     "templates/gaussian_opt_freq.gjf": {
-      "sha256": "af1147200db1e04931e6ef188ee3a1423adb940ddad35295f5b8b873da2d532e",
-      "bytes": 168
+      "sha256": "f6dcdd62b26a063241b1d3629ca999bb63ef2ccc6355a71109c3825742429d82",
+      "bytes": 195
     },
     "templates/sub_aims.sh": {
       "sha256": "a693e6ceaa4e6fc3a3755ece3a9b5ee0e8b0fe4724d517ac71b540e3a4410e49",
@@ -162,8 +162,8 @@
       "bytes": 566
     },
     "validate.py": {
-      "sha256": "77699887265431aa64c3874bec1e926ade02576704139ffc9a20874ee758819e",
-      "bytes": 32623
+      "sha256": "c81efc521faed748b319c0ee7410ed30b45950bed39319c2cefd6418bd36453b",
+      "bytes": 36605
     }
   },
   "local_patches": [

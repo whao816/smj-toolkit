@@ -23,7 +23,8 @@ from .config import RunConfig
 from .context import StageContext
 from .engines import engine_for_config
 from .errors import ActiveJobError, SmjError, StageError, SubmitUncertain
-from .provenance import ensure_run_spec, hash_stage_inputs, hash_stage_outputs
+from .provenance import (MAX_HASH_BYTES, ensure_run_spec, hash_stage_inputs,
+                         hash_stage_outputs)
 from .remote import (
     SMJ_SCRIPT_ARGS,
     RemoteSession,
@@ -345,11 +346,23 @@ class StageRunner:
         payload = _prepared_payload(prepared)
         artifacts = payload.get("artifacts") or list(getattr(stage, "outputs", ()) or ())
         local_only = bool(payload.get("local_only"))
+        # 2026-12-09 (m02283 ③): 输入哈希上限可配置；超限/缺失/不可读不再静默跳过，
+        # 记进 state 的 inputs_hash_missing 并写一条 note，报告 0. 概览可见。
+        max_hash_bytes = int(getattr(getattr(self.config, "provenance", None),
+                                     "max_hash_bytes", MAX_HASH_BYTES) or MAX_HASH_BYTES)
+        missing_inputs: list[dict] = []
         if self.state.backend == "transiesta":
             from .siesta.io import sha
             inputs_sha256 = {str(Path(p).resolve()): sha(p) for p in payload["inputs"]}
         else:
-            inputs_sha256 = hash_stage_inputs(payload.get("inputs") or ())
+            inputs_sha256 = hash_stage_inputs(
+                payload.get("inputs") or (),
+                max_bytes=max_hash_bytes,
+                missing=missing_inputs)
+        if missing_inputs:
+            note = "未记录哈希（缺失/超限/不可读）: " + ", ".join(
+                "%s(%s)" % (entry["name"], entry["reason"]) for entry in missing_inputs)
+            payload["notes"] = list(payload.get("notes") or ()) + [note]
         self.state.set(
             key, status="prepared", prepared_at=now_iso(),
             job_id=None, remote_dir=None, submitted_at=None, finished_at=None,
@@ -362,6 +375,7 @@ class StageRunner:
             commands=list(payload.get("commands") or ()),
             local_only=local_only,
             inputs_sha256=inputs_sha256,
+            inputs_hash_missing=missing_inputs,
             outputs_sha256={},
             parent_stage=payload.get("parent_stage"),
             parent_fingerprint=payload.get("parent_fingerprint"),
@@ -611,7 +625,11 @@ class StageRunner:
             outputs_sha256 = {str(p if out == stage_dir.resolve() else out / p): sha(out / p)
                               for p in artifacts}
         else:
-            outputs_sha256 = hash_stage_outputs(stage_dir, artifacts, missing=unhashed)
+            max_hash_bytes = int(getattr(getattr(self.config, "provenance", None),
+                                         "max_hash_bytes", MAX_HASH_BYTES) or MAX_HASH_BYTES)
+            outputs_sha256 = hash_stage_outputs(stage_dir, artifacts,
+                                                missing=unhashed,
+                                                max_bytes=max_hash_bytes)
         note = None if not download or not download["missing"] else (
             "未取到: " + ", ".join(download["missing"]))
         if unhashed:

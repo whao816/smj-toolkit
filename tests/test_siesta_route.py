@@ -8,8 +8,8 @@ from smj.errors import SmjError
 from smj.runner import StageRunner
 
 
-def config_path(tmp_path):
-    path = tmp_path / "smj.yaml"
+def config_path(workdir):
+    path = workdir / "smj.yaml"
     path.write_text(
         "run: {name: siesta-test, dir: runs, mode: dry-run}\n"
         "transport: {backend: transiesta, temperature: 0}\n"
@@ -19,8 +19,8 @@ def config_path(tmp_path):
     return path
 
 
-def test_plan_and_status_follow_siesta_route(tmp_path, capsys):
-    config = config_path(tmp_path)
+def test_plan_and_status_follow_siesta_route(workdir, capsys):
+    config = config_path(workdir)
     expected = ["molecule_opt", "siesta_electrode", "siesta_junction_relax",
                 "transiesta_scf", "tbtrans_te", "junction_analyze"]
     for command in ("plan", "status"):
@@ -29,8 +29,8 @@ def test_plan_and_status_follow_siesta_route(tmp_path, capsys):
         assert [s["stage"] for s in result["stages"]] == expected
 
 
-def test_route_bound_to_run_state(tmp_path):
-    config = load_config(config_path(tmp_path))
+def test_route_bound_to_run_state(workdir):
+    config = load_config(config_path(workdir))
     runner = StageRunner(config)
     runner.state.set("siesta_electrode", status="prepared")
     runner.state.save()
@@ -41,14 +41,14 @@ def test_route_bound_to_run_state(tmp_path):
     with pytest.raises(SmjError):
         StageRunner(config)
 
-def test_six_stage_runner_and_changed_contact(tmp_path, capsys):
+def test_six_stage_runner_and_changed_contact(workdir, capsys):
     from test_siesta_stages import _context, _fixture_output
     from test_siesta_spectrum import netcdf
     from smj.siesta.io import sha
     import yaml
 
-    fixture = _context(tmp_path)
-    path = config_path(tmp_path)
+    fixture = _context(workdir)
+    path = config_path(workdir)
     data = yaml.safe_load(path.read_text())
     data.update(siesta=fixture.config.siesta, molecule={"xyz": "source.xyz"},
                 electrode={"strip_thiol_h": False})

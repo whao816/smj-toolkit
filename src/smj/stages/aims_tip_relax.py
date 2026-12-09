@@ -14,6 +14,7 @@ from pathlib import Path
 from ..junction.geometry import read_xyz
 from ..junction.inputs import make_tip_relax_input, measure_au_s_bonds
 from ..errors import StageBlocked, StageError
+from ..provenance import aims_version_warning, parse_aims_versions, record_observed_software
 from ..spin import (DEFAULT_INITIAL_MOMENT, describe_spin_constraint, insert_control_lines,
                     map_molecule_moments, record_initial_charge, record_junction_spin,
                     spin_control_lines, spin_state, write_initial_charges, write_initial_moments)
@@ -225,6 +226,18 @@ class AimsTipRelaxStage(Stage):
             raise StageError("aims_tip_relax 无法量弛豫后的 %s–%s 键长: %s"
                              % (tip_element, anchor_element, exc)) from exc
         target = summary.get("anchor_au_s_target")
+        # 2026-12-09 (m02283 ④)：本阶段此前完全不记软件版本。判据虽然只看
+        # marker，但"换版本后 marker 措辞变化"只能靠版本入档 + 白名单核对兜住。
+        text = (stage_dir / "aims.out").read_text(encoding="utf-8", errors="replace")
+        software = parse_aims_versions(text)
+        if software:
+            record_observed_software(ctx.layout.run_dir, self.name, software)
+        marker_warning = aims_version_warning(software)
+        if marker_warning:
+            if software:
+                software["marker_compatibility"] = "unverified"
+        elif software:
+            software["marker_compatibility"] = "known"
         payload = {
             "source": source,
             "atom_count": self.count_aims_atoms(geometry),
@@ -238,8 +251,11 @@ class AimsTipRelaxStage(Stage):
             "relax_steps": status["steps"],
             "relax_last_marker": status["last_marker"],
             "relax_log_bytes": status["bytes"],
+            "software": software or None,
         }
         notes: list[str] = []
+        if marker_warning:
+            notes.append(marker_warning)
         if target is not None:
             try:
                 target_value = float(target)
