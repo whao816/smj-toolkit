@@ -25,3 +25,13 @@ pytest-of-*/
 
 # 工程化测量原型（覆盖率/变异/故障注入），不入版本库
 _eval/
+
+# 一次性探针脚本与生成物中间态的本地归档
+archive/
+
+# 研究过程的临时工作区（Hückel 扫描、A(E0) 表等；被 docs 引用但不入版本库）
+tmp/
+
+# 由 runs/ 导出的几何（可重新生成；structures/ppd/ 是随仓库分发的示例，不忽略）
+structures/*.xyz
+structures/azobenzene/
