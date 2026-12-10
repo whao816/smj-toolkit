@@ -53,6 +53,12 @@ COVALENT_RADII: dict[str, float] = {
 DEFAULT_MIN_DISTANCE = 0.7
 #: 键判定阈值系数：d < factor * (r_i + r_j)。
 DEFAULT_BOND_FACTOR = 1.3
+#: 过渡金属元素（用于区分金属–碳非共价接触与真正的断键；Cu···C 邻位接触
+#: 常在 2.5–2.7 Å，落在共价半径判键阈值内，优化后拉长会被误报为“断键”）。
+METAL_ELEMENTS: frozenset[str] = frozenset({
+    "Ti", "Mn", "Fe", "Co", "Ni", "Cu", "Zn", "Ag", "Cd", "Pt", "Au",
+})
+
 #: 锚定原子–金属接触判定上限（Au–S 常见 2.35–2.55 Å，放到 3.2 Å 兜住弛豫后拉长）。
 DEFAULT_CONTACT_DISTANCE = 3.2
 #: 参与接触报告的锚定元素（与 electrode.left_anchor/right_anchor 的默认口径一致）。
@@ -99,6 +105,13 @@ def _label(atoms: Sequence[Atom], key: tuple[int, int]) -> str:
 
 def _is_heavy(atoms: Sequence[Atom], key: tuple[int, int]) -> bool:
     return all(atoms[k].element != "H" for k in key)
+
+
+def _is_metal_carbon_contact(atoms: Sequence[Atom], key: tuple[int, int]) -> bool:
+    """金属–碳接触：共价半径判键会把它算成“键”，但通常是非共价接触。"""
+    ei, ej = atoms[key[0]].element, atoms[key[1]].element
+    return ((ei in METAL_ELEMENTS and ej == "C")
+            or (ej in METAL_ELEMENTS and ei == "C"))
 
 
 def _angle_deg(a: Atom, b: Atom, c: Atom) -> float:
@@ -239,7 +252,11 @@ def check_geometry(
             bond_count = [len(before_graph), len(after_graph)]
             for key in sorted(set(before_graph) - set(after_graph)):
                 lost.append(_label(prev, key))
-                if _is_heavy(prev, key):
+                if _is_metal_carbon_contact(prev, key):
+                    warnings.append(
+                        "金属–碳接触拉长：%s（%.3f Å）——按非共价接触处理，不拦截"
+                        % (_label(prev, key), before_graph[key][2]))
+                elif _is_heavy(prev, key):
                     problems.append("重原子键消失：%s（%.3f Å）——断键/解离"
                                     % (_label(prev, key), before_graph[key][2]))
                 else:

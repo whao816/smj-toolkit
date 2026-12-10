@@ -30,12 +30,30 @@ class GaussianEngine(Engine):
                 natoms: int, electron_note: str, estimate: dict,
                 env: dict) -> EnginePrepared:
         stage_dir = Path(stage_dir)
+        basis_block = ""
+        basis_file = getattr(molecule, "basis_file", None)
+        if basis_file:
+            path = Path(basis_file)
+            if not path.is_absolute():
+                path = Path(xyz).parent / path
+            if not path.is_file():
+                raise StageError(
+                    "molecule.basis_file 不存在：%s（路径相对 run 目录解析）" % path)
+            basis_block = path.read_text(encoding="utf-8")
+        if (str(getattr(molecule, "basis", "")).lower() in ("gen", "genecp")
+                and not basis_block.strip()):
+            raise StageError(
+                "molecule.basis=%s 但 basis_file 为空/未配置：Gaussian 的 gen 块"
+                "不接受基组名，必须提供显式基组卡片" % molecule.basis)
+        route_extra = str(getattr(molecule, "route_extra", "") or "")
+        freq = bool(getattr(molecule, "freq", True))
         written = make_gaussian_input(
             xyz, stage_dir, name="mol",
             charge=molecule.charge, multiplicity=molecule.multiplicity,
             method=molecule.method, basis=molecule.basis, env=env,
             stable_check=bool(getattr(molecule, "stable_check", False)),
             stage_scratch=getattr(ctx.config, "mode", None) == "slurm-ssh",
+            route_extra=route_extra, basis_block=basis_block, freq=freq,
         )
         gjf = Path(written["gjf"])
         ctx.log("molecule_opt: 已写 %s（%d 原子，%s/%s）"
@@ -50,7 +68,9 @@ class GaussianEngine(Engine):
                    env.get("nproc"), env.get("partition")),
                 electron_note,
                 "prepare 只写输入与作业脚本，未提交任何远端命令",
-            ],
+            ] + ([("路由附加关键字: %s" % route_extra.strip())] if route_extra.strip() else [])
+              + ([("显式基组块: %s（%d 行）" % (basis_file, len(basis_block.splitlines())))
+                  ] if basis_block.strip() else []),
             script=self.script,
         )
 

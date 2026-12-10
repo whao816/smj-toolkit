@@ -22,13 +22,16 @@ matplotlib 的环境里仍可优雅跳过出图。
 
 from __future__ import annotations
 
+import json
 import math
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 #: 风格版本号；写进每次出图的元数据，便于日后追溯版式变更。
-STYLE_VERSION = "2026.11"
+#: 2026.12：y 轴标签只写 ``T(E)``（不再带 ``(G_0)``）、默认不画数值注释、
+#: x 轴自动留边保证边缘整刻度不被裁掉、右侧 y 轴不画刻度。
+STYLE_VERSION = "2026.12"
 
 #: log 轴的下限（与 :mod:`smj.analysis` 的 ``T_LOG_FLOOR`` 同源）。
 LOG_FLOOR = 1e-12
@@ -70,7 +73,7 @@ STYLE: dict[str, Any] = {
     "xtick.direction": "in",
     "ytick.direction": "in",
     "xtick.top": True,
-    "ytick.right": True,
+    "ytick.right": False,
     "xtick.major.size": 3.5,
     "ytick.major.size": 3.5,
     "xtick.minor.size": 1.8,
@@ -202,7 +205,8 @@ def _prepare_axes(ax: Any, scale: str) -> None:
     for spine in ax.spines.values():
         spine.set_linewidth(STYLE["axes.linewidth"])
         spine.set_visible(True)
-    ax.tick_params(which="both", direction="in", top=True, right=True,
+    # 刻度朝内：x 轴上下两侧都要，y 轴只留左侧（右侧边框仍在，但不画刻度）。
+    ax.tick_params(which="both", direction="in", top=True, right=False,
                    width=STYLE["xtick.major.width"])
     ax.tick_params(which="major", size=STYLE["xtick.major.size"])
     ax.tick_params(which="minor", size=STYLE["xtick.minor.size"])
@@ -217,6 +221,22 @@ def _prepare_axes(ax: Any, scale: str) -> None:
         ax.set_yscale("linear")
         ax.yaxis.set_major_locator(MaxNLocator(4))
         ax.yaxis.set_minor_locator(AutoMinorLocator(2))
+
+
+def _padded_xlim(values: Iterable[float]) -> tuple[float, float]:
+    """数据范围左右各留 0.5%，让落在边缘的整刻度（如 ±2 eV）不被裁掉。
+
+    传输窗口的网格通常不与整刻度对齐（例如 efermi 使数据从 −1.9984 eV 开始），
+    直接 ``set_xlim(min, max)`` 会让 matplotlib 把 −2 这类边界刻度判为越界而
+    不画；留一点边距即可显示，且不影响曲线本身。
+    """
+    vals = [float(v) for v in values]
+    lo = min(vals)
+    hi = max(vals)
+    if not (math.isfinite(lo) and math.isfinite(hi)) or hi <= lo:
+        return lo, hi
+    pad = 0.005 * (hi - lo)
+    return lo - pad, hi + pad
 
 
 def _fermi_line(ax: Any, label: bool = True) -> None:
@@ -284,6 +304,44 @@ def _default_label(source: str | Path) -> str:
     p = Path(source)
     te = resolve_te(p) if not p.is_file() else p
     return te.parent.parent.name if te.parent.name == "aitranss_te" else te.stem
+
+
+def _curve_entries(
+    curves: Sequence[Any],
+    labels: Sequence[str | None] | None,
+    colors: Sequence[str | None] | None = None,
+) -> list[tuple[Any, str | None, str | None]]:
+    """把 ``curves`` 归一成 ``(来源, 标签, 颜色)`` 列表（叠加图与并排图共用）。"""
+    entries: list[tuple[Any, str | None, str | None]] = []
+    for item in curves:
+        if isinstance(item, (str, Path)):
+            entries.append((item, None, None))
+        else:
+            parts = list(item)
+            entries.append((parts[0], parts[1] if len(parts) > 1 else None,
+                            parts[2] if len(parts) > 2 else None))
+    if not entries:
+        raise ValueError("curves 为空")
+    if labels is not None and len(labels) != len(entries):
+        raise ValueError("labels 与 curves 数量不一致")
+    if colors is not None and len(colors) != len(entries):
+        raise ValueError("colors 与 curves 数量不一致")
+    return entries
+
+
+def _results_beside(source: str | Path) -> Mapping[str, Any] | None:
+    """读 run 里现成的 ``junction_analyze/results.json``（有则用，避免重算注释）。"""
+    te = Path(source)
+    run = te.parent.parent if te.parent.name == "aitranss_te" else te.parent
+    path = run / "junction_analyze" / "results.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, Mapping) else None
+
 
 
 # --------------------------------------------------------------------------- #
@@ -370,7 +428,7 @@ def plot_te(
     panel: str | None = None,
     xlabel: str | None = None,
     ylabel: str | None = None,
-    annotate: bool = True,
+    annotate: bool = False,
     gap: tuple[float, float] | None = None,
     color: str | None = None,
     label: str | None = None,
@@ -393,7 +451,8 @@ def plot_te(
         ``"single"`` / ``"double"`` / ``"wide"``，或 ``(宽, 高)`` 英寸。
         自旋双 panel 在 ``"single"`` 下自动改用 ``"double"`` 宽度。
     annotate:
-        是否在 panel 内标注 ``T(E_F)`` 与 ``G/G0``（由 ``result`` 或现算得到）。
+        是否在 panel 内标注 ``T(E_F)`` 与 ``G/G0``；默认不标——图只留曲线，
+        数字以 ``results.json``/图注为准。由 ``result`` 或现算得到。
     gap:
         ``(E_HOMO, E_LUMO)``（eV），给出时以浅灰底色标出能隙（仅均值面板）。
     result:
@@ -437,7 +496,7 @@ def plot_te(
                 if xlim:
                     ax.set_xlim(float(xlim[0]), float(xlim[1]))
                 else:
-                    ax.set_xlim(min(e), max(e))
+                    ax.set_xlim(*_padded_xlim(e))
                 if ylim:
                     ax.set_ylim(float(ylim[0]), float(ylim[1]))
                 elif scale == "log":
@@ -446,7 +505,7 @@ def plot_te(
                     ax.set_ylim(0.0, max(max(t) * 1.08, 1e-3))
 
                 ax.set_xlabel(xlabel or r"$E - E_\mathrm{F}$ (eV)")
-                ax.set_ylabel(ylabel or r"$T(E)$ ($G_0$)")
+                ax.set_ylabel(ylabel or r"$T(E)$")
                 if title:
                     ax.set_title(title, fontsize=STYLE["axes.titlesize"])
                 _panel_label(ax, panel)
@@ -482,7 +541,7 @@ def plot_te(
                 if xlim:
                     ax_t.set_xlim(float(xlim[0]), float(xlim[1]))
                 else:
-                    ax_t.set_xlim(min(e), max(e))
+                    ax_t.set_xlim(*_padded_xlim(e))
                 if ylim:
                     ax_t.set_ylim(float(ylim[0]), float(ylim[1]))
                 elif scale == "log":
@@ -492,7 +551,7 @@ def plot_te(
                     ax_t.set_ylim(0.0, max(max(rows["t_alpha"] + rows["t_beta"]) * 1.08, 1e-3))
 
                 ax_t.set_xlabel(xlabel or r"$E - E_\mathrm{F}$ (eV)")
-                ax_t.set_ylabel(ylabel or r"$T(E)$ ($G_0$)")
+                ax_t.set_ylabel(ylabel or r"$T(E)$")
                 if title:
                     ax_t.set_title(title, fontsize=STYLE["axes.titlesize"])
                 _panel_label(ax_t, panel)
@@ -568,18 +627,7 @@ def plot_te_multi(
     """
     if scale not in ("log", "linear"):
         raise ValueError("scale 只能是 'log' 或 'linear'，收到 %r" % (scale,))
-    entries = []
-    for item in curves:
-        if isinstance(item, (str, Path)):
-            entries.append((item, None, None))
-        else:
-            parts = list(item)
-            entries.append((parts[0], parts[1] if len(parts) > 1 else None,
-                            parts[2] if len(parts) > 2 else None))
-    if not entries:
-        raise ValueError("curves 为空")
-    if labels is not None and len(labels) != len(entries):
-        raise ValueError("labels 与 curves 数量不一致")
+    entries = _curve_entries(curves, labels, colors)
 
     rows = [read_curve(src) for src, _, _ in entries]
     floor = log_floor(v for row in rows for v in row["t"])
@@ -605,7 +653,7 @@ def plot_te_multi(
             if xlim:
                 ax.set_xlim(float(xlim[0]), float(xlim[1]))
             else:
-                ax.set_xlim(min(xs), max(xs))
+                ax.set_xlim(*_padded_xlim(xs))
             if ylim:
                 ax.set_ylim(float(ylim[0]), float(ylim[1]))
             elif scale == "log":
@@ -613,7 +661,7 @@ def plot_te_multi(
             else:
                 ax.set_ylim(0.0, max(max(all_t) * 1.08, 1e-3))
             ax.set_xlabel(r"$E - E_\mathrm{F}$ (eV)")
-            ax.set_ylabel(r"$T(E)$ ($G_0$)")
+            ax.set_ylabel(r"$T(E)$")
             if title:
                 ax.set_title(title, fontsize=STYLE["axes.titlesize"])
             _panel_label(ax, panel)
@@ -643,6 +691,117 @@ def plot_te_multi(
     }
     if return_figure:
         meta["figure"] = (fig, ax)
+    return meta
+
+def plot_te_compare(
+    curves: Sequence[Any],
+    out: str | Path | None = None,
+    *,
+    labels: Sequence[str | None] | None = None,
+    colors: Sequence[str | None] | None = None,
+    scale: str = "log",
+    figsize: str | Sequence[float] = "double",
+    formats: Sequence[str] | None = None,
+    dpi: float = 600,
+    xlim: Sequence[float] | None = None,
+    ylim: Sequence[float] | None = None,
+    panel: str | None = "a",
+    annotate: bool = False,
+    temperature: float = 300.0,
+    return_figure: bool = False,
+) -> dict[str, Any]:
+    """把多个 run 的 T(E) 并排画成 ``(a)(b)…`` 多 panel 对比图（同一版式）。
+
+    与 :func:`plot_te_multi` 的分工：
+
+    * 叠加图（multi）把几条曲线压进同一坐标系——适合看峰位是否重合；
+    * 并排图（本函数）每个 run 一个 panel、统一 y 轴范围（便于横向比较）和
+      ``(a)(b)…`` 角标——适合异构体/接触构型这种逐个 run 并排看的对比；
+      默认只画曲线，``annotate=True`` 才在 panel 内标 ``T(E_F)``/``G/G0``。
+
+    缺省输出：当 ``out`` 为 None 时写到第一个 run 的
+    ``junction_analyze/T_E_overlay.<格式>``（与 ``plot_te_multi`` 的默认名一致）。
+    """
+    if scale not in ("log", "linear"):
+        raise ValueError("scale 只能是 'log' 或 'linear'，收到 %r" % (scale,))
+    entries = _curve_entries(curves, labels, colors)
+    rows = [read_curve(src) for src, _, _ in entries]
+    all_t = [float(v) for row in rows for v in row["t"]]
+    floor = log_floor(all_t)
+    size = FIG_SIZES[figsize] if isinstance(figsize, str) else tuple(float(v) for v in figsize)
+    first_suffix = str(formats[0]).strip().lower().lstrip(".") if formats else "png"
+    if out is None:
+        te = Path(rows[0]["source"])
+        run = te.parent.parent if te.parent.name == "aitranss_te" else te.parent
+        out_path = run / "junction_analyze" / ("T_E_overlay.%s" % first_suffix)
+    else:
+        out_path = Path(out)
+
+    curve_labels: list[str] = []
+    summaries: list[Mapping[str, Any] | None] = []
+    for index, (src, label, _color) in enumerate(entries):
+        text = (labels[index] if labels is not None else label) or _default_label(src)
+        curve_labels.append(text)
+        summaries.append(_summary(Path(rows[index]["source"]), temperature,
+                                  _results_beside(rows[index]["source"])) if annotate else None)
+
+    plt = _pyplot()
+    with te_style():
+        fig, axes_raw = plt.subplots(1, len(rows), figsize=size, sharex=True, sharey=True)
+        ax_list = list(axes_raw) if len(rows) > 1 else [axes_raw]
+        try:
+            letter = panel
+            for index, (ax, row) in enumerate(zip(ax_list, rows)):
+                color = (colors[index] if colors is not None else entries[index][2]) or (
+                    PALETTE[index % len(PALETTE)])
+                t = row["t"]
+                y_plot = [max(v, floor) for v in t] if scale == "log" else t
+                ax.plot(row["e"], y_plot, color=color, lw=STYLE["lines.linewidth"], zorder=3)
+                _prepare_axes(ax, scale)
+                _fermi_line(ax, label=(index == 0))
+                xs = [x for item in rows for x in item["e"]]
+                if xlim:
+                    ax.set_xlim(float(xlim[0]), float(xlim[1]))
+                else:
+                    ax.set_xlim(*_padded_xlim(xs))
+                if ylim:
+                    ax.set_ylim(float(ylim[0]), float(ylim[1]))
+                elif scale == "log":
+                    ax.set_ylim(*_log_ylim(all_t, floor))
+                else:
+                    ax.set_ylim(0.0, max(max(all_t) * 1.08, 1e-3))
+                ax.set_xlabel(r"$E - E_\mathrm{F}$ (eV)")
+                if index == 0:
+                    ax.set_ylabel(r"$T(E)$")
+                ax.set_title(curve_labels[index], fontsize=STYLE["axes.titlesize"])
+                _panel_label(ax, letter)
+                letter = _next_panel(letter)
+                summary = summaries[index]
+                if annotate and summary is not None:
+                    _annotate_stats(ax, summary, gap=None)
+
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            paths = _save(fig, out_path, formats, dpi)
+        finally:
+            if not return_figure:
+                plt.close(fig)
+
+    meta: dict[str, Any] = {
+        "path": str(paths[0]),
+        "paths": [str(p) for p in paths],
+        "layout": "panels",
+        "panels": len(rows),
+        "curves": [
+            {"source": row["source"], "label": curve_labels[i], "points": len(row["e"])}
+            for i, row in enumerate(rows)
+        ],
+        "log_scale": scale == "log",
+        "scale": scale,
+        "floor": floor,
+        "style_version": STYLE_VERSION,
+    }
+    if return_figure:
+        meta["figure"] = (fig, ax_list if len(rows) > 1 else ax_list[0])
     return meta
 
 def cumulative_quantiles(energy, cumulative, quantiles=(25, 50, 75, 90)):

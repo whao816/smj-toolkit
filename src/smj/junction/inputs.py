@@ -19,6 +19,7 @@ env 显式传入, 缺省从环境变量读取)。四个集群阶段:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -105,19 +106,39 @@ def make_gaussian_input(xyz_path: str | Path, outdir: str | Path, name: str,
                         charge: int = 0, multiplicity: int = 1,
                         method: str = 'b3lyp', basis: str = '6-31g(d)',
                         env: dict | None = None,
-                        stable_check: bool = False, *, stage_scratch: bool = False) -> dict:
-    """分子 XYZ -> Gaussian opt+freq 输入(gjf + sub_g16.sh)。"""
+                        stable_check: bool = False, *, stage_scratch: bool = False,
+                        route_extra: str = '', basis_block: str = '',
+                        freq: bool = True) -> dict:
+    """分子 XYZ -> Gaussian opt+freq 输入(gjf + sub_g16.sh)。
+
+    ``basis`` 为 ``gen``/``genecp`` 时，``basis_block`` 是写在坐标之后的显式基组
+    卡片（gen 块；genecp 还要含 ECP 卡片）。Gaussian 的 gen 块不接受基组名，
+    混合基组（如 Cu 用 LANL08 赝势、其余 6-31+G(d)）必须走这条路径。
+    ``route_extra`` 追加到路由行（如 ``empiricaldispersion=gd3bj``）；``freq``
+    为 False 时路由只做 ``opt``。
+    """
     e = _env(env)
     atoms = read_xyz(xyz_path)
     coordinates = '\n'.join(' %-2s %16.8f %16.8f %16.8f' % (a.element, a.x, a.y, a.z)
                             for a in atoms)
+    extras = []
+    if stable_check:
+        extras.append('Stable=Opt')
+    if str(route_extra or '').strip():
+        extras.append(str(route_extra).strip())
+    route_tail = (' ' + ' '.join(extras)) if extras else ''
+    block = str(basis_block or '').replace('\r\n', '\n').replace('\r', '\n').strip('\n')
+    # ECP 段(genecp)必须以空行收尾: 紧跟数据行到 EOF 时 Gaussian 报
+    # "EOF while reading ECP pointer card."(L301)。给块补一个尾空行。
+    block_field = (block + '\n') if block.strip() else ''
     out = Path(outdir)
     gjf = out / ('%s.gjf' % name)
     _write(gjf,
         read_template('gaussian_opt_freq.gjf').format(
-            name=name, nproc=e['nproc'], method=method, basis=basis,
+            name=name, mem=e.get('g16_mem') or '16G', nproc=e['nproc'],
+            method=method, basis=basis, freq='freq' if freq else '',
             charge=charge, multiplicity=multiplicity, coordinates=coordinates,
-            route_extra=' Stable=Opt' if stable_check else ''))
+            basis_block=block_field, route_extra=route_tail))
     sub = out / 'sub_g16.sh'
     scratch = e['g16_scratch'] or 'UNCONFIGURED'
     scratch_setup = (SLURM_G16_SCRATCH if stage_scratch else
@@ -146,6 +167,11 @@ def make_gaussian_input(xyz_path: str | Path, outdir: str | Path, name: str,
     summary = {'name': name, 'method': method, 'basis': basis, 'charge': charge,
                'multiplicity': multiplicity, 'nproc': e['nproc'],
                'partition': e['partition'], 'atom_count': len(atoms),
+               'freq': bool(freq), 'route_extra': route_tail.strip(),
+               'basis_block_sha256': (hashlib.sha256(block.encode('utf-8')).hexdigest()
+                                      if block.strip() else None),
+               'basis_block_lines': (len([ln for ln in block.splitlines() if ln.strip()])
+                                     if block.strip() else 0),
                'gaussian_load': 'module:%s' % str(e['g16_module']).strip()
                if str(e.get('g16_module') or '').strip() else 'g16root:%s' % (e['g16root'] or 'UNCONFIGURED')}
     _write(out / 'input_summary.json', json.dumps(summary, indent=2, ensure_ascii=False))

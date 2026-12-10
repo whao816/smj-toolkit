@@ -192,8 +192,9 @@
 | `smj plot` | `--panel` | panel 角标字母，如 a |
 | `smj plot` | `--label` | 单条曲线的图例标签（不给则无图例） |
 | `smj plot` | `--labels` | 多条曲线叠加时的图例标签（逗号分隔） |
-| `smj plot` | `--layout` | 多个 input 时的排布：overlay 同一坐标系叠加（默认）；panels 每个 run 一个 panel（(a)(b)…，各自带 T(E_F)/G/G0 注释），缺省写到每个 run 的 junction_analyze/T_E_overlay.png |
+| `smj plot` | `--layout` | 多个 input 时的排布：overlay 同一坐标系叠加（默认）；panels 每个 run 一个 panel（(a)(b)… 角标），缺省写到每个 run 的 junction_analyze/T_E_overlay.png |
 | `smj plot` | `--spin` | 自旋通道画法（默认 auto：TE.dat 有 α/β 两列时出双 panel） |
+| `smj plot` | `--annotate` | 在图上标注 T(E_F) / G/G0（默认不标，数字以 results.json 为准） |
 | `smj plot` | `--no-annotate` | 不标注 T(E_F) / G/G0（兼容旧用法；默认即不标注） |
 | `smj review` | `-c`, `--config` | 配置文件路径（默认 smj.yaml） |
 | `smj review` | `-q`, `--quiet` | 不打印进度信息 |

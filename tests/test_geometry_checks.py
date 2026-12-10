@@ -67,6 +67,27 @@ def test_lost_h_bond_only_warns():
     assert any("含 H 的键消失" in w for w in check["warnings"])
 
 
+def test_lost_metal_carbon_contact_only_warns():
+    """Cu···C 邻位接触 2.55 Å 被共价半径判键算成键；拉长后不应判为断键。"""
+    before = atoms(
+        ("Cu", 0.0, 0.0, 0.0),
+        ("C", 2.55, 0.0, 0.0),
+        ("C", 3.90, 0.0, 0.0),
+        ("N", -1.99, 0.0, 0.0),
+        ("C", -2.80, 0.0, 0.0),
+    )
+    after = atoms(
+        ("Cu", 0.0, 0.0, 0.0),
+        ("C", 2.75, 0.0, 0.0),
+        ("C", 4.10, 0.0, 0.0),
+        ("N", -1.99, 0.0, 0.0),
+        ("C", -2.80, 0.0, 0.0),
+    )
+    check = check_geometry(before, after)
+    assert check["ok"] is True, check["problems"]
+    assert any("金属–碳接触拉长" in w for w in check["warnings"])
+
+
 def test_element_composition_change_is_rejected():
     check = check_geometry(H2, atoms(("H", 0.0, 0.0, 0.0), ("He", 0.74, 0.0, 0.0)))
     assert check["ok"] is False

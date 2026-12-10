@@ -1480,7 +1480,8 @@ _BENCHMARK_FAMILY_ALIAS = {
 
 def cmd_plot(args: argparse.Namespace) -> int:
     """统一版式画 T(E)：单条 -> 一张图；多个 input -> 默认同坐标系叠加，
-    ``--layout panels`` 时每个 run 一个 panel（(a)(b)…，带 T(E_F)/G/G0 注释）。"""
+    ``--layout panels`` 时每个 run 一个 panel（(a)(b)… 角标；默认只画曲线，
+    ``--annotate`` 才在图上标 T(E_F)/G/G0）。"""
     from .plotting import plot_te, plot_te_compare, plot_te_multi, resolve_te
 
     sources = [str(item) for item in (args.inputs or [])]
@@ -1513,13 +1514,14 @@ def cmd_plot(args: argparse.Namespace) -> int:
                 base = te_files[0].parent
             out = base / ("T_E.png" if len(te_files) == 1 else "T_E_overlay.png")
     figsize = args.figsize or "single"
-
+    annotate = bool(getattr(args, "annotate", False)) and not bool(
+        getattr(args, "no_annotate", False))
     common = dict(scale=args.scale, figsize=figsize, formats=formats, dpi=args.dpi,
                   xlim=args.xlim, ylim=args.ylim, title=args.title, panel=args.panel,
                   spin=args.spin)
     extra_paths: list[str] = []
     if len(te_files) == 1:
-        meta = plot_te(te_files[0], out, label=args.label, annotate=not args.no_annotate,
+        meta = plot_te(te_files[0], out, label=args.label, annotate=annotate,
                        **common)
     elif layout == "panels":
         if args.spin and args.spin != "auto":
@@ -1531,7 +1533,7 @@ def cmd_plot(args: argparse.Namespace) -> int:
             figsize=args.figsize or "double",
             formats=formats, dpi=args.dpi,
             xlim=args.xlim, ylim=args.ylim, panel=args.panel or "a",
-            annotate=not args.no_annotate)
+            annotate=annotate)
         if args.out is None:
             # 每个输入 run 的 junction_analyze 各放一份同样的对比图，run 目录自洽
             from shutil import copyfile
@@ -2294,12 +2296,13 @@ def build_parser() -> argparse.ArgumentParser:
                       help="多条曲线叠加时的图例标签（逗号分隔）")
     plot.add_argument("--layout", choices=("overlay", "panels"), default="overlay",
                       help="多个 input 时的排布：overlay 同一坐标系叠加（默认）；"
-                           "panels 每个 run 一个 panel（(a)(b)…，各自带 T(E_F)/G/G0 注释），"
+                           "panels 每个 run 一个 panel（(a)(b)… 角标），"
                            "缺省写到每个 run 的 junction_analyze/T_E_overlay.png")
     plot.add_argument("--spin", choices=("auto", "mean", "channels", "polarization"),
                       default="auto",
                       help="自旋通道画法（默认 auto：TE.dat 有 α/β 两列时出双 panel）")
-
+    plot.add_argument("--annotate", action="store_true",
+                      help="在图上标注 T(E_F) / G/G0（默认不标，数字以 results.json 为准）")
     plot.add_argument("--no-annotate", action="store_true",
                       help="不标注 T(E_F) / G/G0（兼容旧用法；默认即不标注）")
     plot.set_defaults(handler=cmd_plot)

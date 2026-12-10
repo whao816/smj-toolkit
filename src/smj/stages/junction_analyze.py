@@ -79,7 +79,7 @@ class JunctionAnalyzeStage(Stage):
         try:
             meta = plotting.plot_te(
                 te, out=out_dir / "T_E.png", scale="log", figsize="single",
-                formats=("png", "pdf"), annotate=True, result=result,
+                formats=("png", "pdf"), annotate=False, result=result,
                 temperature=temperature)
         except Exception as exc:  # matplotlib 缺失/渲染失败时不让阶段失败
             notes.append("统一版式出图跳过: %s（pip install -e .[plot]）" % exc)

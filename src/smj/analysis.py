@@ -247,7 +247,7 @@ def plot_transmission(te_path: str | Path, result: Mapping[str, Any],
     from .plotting import plot_te
 
     meta = plot_te(te_path, out_png, scale="log", title=title, result=result,
-                   formats=("png",), annotate=True)
+                   formats=("png",), annotate=False)
     return {"path": meta["path"], "points": meta["points"],
             "log_scale": True, "floor": meta["floor"]}
 

@@ -1,4 +1,4 @@
-# T(E) 统一出图版式（style 2026.11）
+# T(E) 统一出图版式（style 2026.12）
 
 ## 为什么固定一套
 
@@ -25,12 +25,12 @@
 |---|---|
 | 字体 | Arial → Helvetica → DejaVu Sans；正文 8 pt，轴标题 9 pt，刻度 8 pt，图例 7 pt |
 | 边框 | 四边全封闭，0.8 pt |
-| 刻度 | 朝内，四边都有；主刻度 3.5 pt、次刻度 1.8 pt；log 轴次刻度 2–9 |
+| 刻度 | 朝内；x 轴上下两侧、y 轴只留左侧（右侧不画刻度）；主刻度 3.5 pt、次刻度 1.8 pt；log 轴次刻度 2–9 |
 | 线 | 1.1 pt 实线，圆端点 |
 | 单曲线颜色 | `#1f4e79`（深蓝） |
 | 叠加配色 | `#1f4e79` / `#c0392b` / `#1e8449` / `#7d3c98` / `#b9770e` / `#117a8b`（按顺序固定） |
-| x 轴 | `E − E_F`（eV）；`E_F` 处 0.8 pt 灰色虚线 + 顶部 `E_F` 标记 |
-| y 轴 | `T(E)`（`G_0 = 2e^2/h`，per spin）；默认 log |
+| x 轴 | `E − E_F`（eV）；`E_F` 处 0.8 pt 灰色虚线 + 顶部 `E_F` 标记；自动留 0.5% 边距，避免 ±2 这类边缘整刻度被裁掉 |
+| y 轴 | 只写 `T(E)`（单位 `G_0 = 2e^2/h`，per spin，数字交给图注/正文）；默认 log |
 | log 下限 | 最小正值的 1/2，且不低于 `1e-12` |
 | 网格 | 无 |
 | 标题 | 默认不加（标题交给图注），需要时 `--title` |
@@ -38,7 +38,8 @@
 | 尺寸 | single 3.35×2.55 in / double 7.10×3.00 in / wide 6.20×2.80 in |
 | 导出 | PNG 600 dpi + PDF 矢量（`pdf.fonttype 42`），`bbox_inches=tight` |
 
-panel 角标 `(a)`、能隙底色、`T(E_F)` / `G/G_0` 注释都是可选项，不改变骨架。
+默认只画曲线：`T(E_F)` / `G/G_0` 数值注释不画（`annotate=True` / `--annotate` 才加）；
+panel 角标 `(a)`、能隙底色是可选装饰，不改变骨架。
 
 ## 文献依据（用户 Zotero 中的同类图）
 
@@ -73,6 +74,11 @@ smj plot runs/ttf-cation -o fig/ttf_TE.png            # auto：四列 TE.dat 自
 smj plot runs/ttf-cation --spin mean                  # 只画双通道均值（旧版式）
 smj plot runs/ttf-cation --spin channels              # 单 panel 叠画 α/β
 smj plot runs/ttf-cation --spin polarization          # 强制双 panel
+
+# 7) 多 run 并排对比：每个 run 一个 panel（(a)(b)… 角标）
+smj plot runs/a runs/b --layout panels --labels "anti,syn"
+#    缺省写到每个输入 run 的 junction_analyze/T_E_overlay.png/.pdf
+#    默认只画曲线；要图内数字加 --annotate（T(E_F)/G/G0）
 ```
 
 自旋画法（`plot_te(..., spin=...)` / `--spin`）：
@@ -88,18 +94,33 @@ smj plot runs/ttf-cation --spin polarization          # 强制双 panel
 `panel="a"`，右图自动记为 `(b)`。`meta` 里多返回 `"spin"`（实际画法）与 `"channels"`
 （数据列数），便于报告里注明图是按均值还是分通道画的。
 
+### 多 run 并排对比（`--layout panels`）
+
+多条曲线**叠加**适合看峰位是否重合；要逐个 run 并排看、又不丢统一版式时用并排图：
+
+- 每个输入一个 panel，**共享 log y 轴**（范围取全部曲线的最小正值），横向可比；
+- 每个 panel 固定用 `PALETTE` 顺序配色、`(a)(b)…` 角标，标题写 run 名
+  （`--labels` 可覆盖）；默认不标数字，`--annotate` 才在图内写 `T(E_F)`/`G/G0`；
+- `--figsize` 缺省 `double`；`--xlim/--ylim` 生效；`--spin` 不支持（自旋分辨率请
+  对单条 TE.dat 出图）；
+- 缺省输出：**每个**输入 run 的 `junction_analyze/T_E_overlay.png` + `.pdf`（与单条
+  主图 `T_E.png` 同目录）；给 `-o` 时只写指定路径。
+
 Python API：
 
 ```python
-from smj.plotting import plot_te, plot_te_multi
+from smj.plotting import plot_te, plot_te_compare, plot_te_multi
 
 meta = plot_te("runs/x/aitranss_te/TE.dat", "fig/te.png",
                panel="a", gap=(-1.2, -0.8), formats=("png", "pdf"))
 multi = plot_te_multi(["runs/a", "runs/b"], "fig/cmp.png", labels=["a", "b"])
+compare = plot_te_compare(["runs/a", "runs/b"], labels=["anti", "syn"],
+                          panel="a", formats=("png", "pdf"))
 ```
 
-返回值含 `style_version` / `floor` / `points` / `paths`（叠加图另有 `curves`），
-方便报告和 `RESULTS.md` 里标注图是用哪一版版式出的。
+返回值含 `style_version` / `floor` / `points` / `paths`（叠加图另有 `curves`；并排图
+另有 `layout` / `panels` / `curves`），方便报告和 `RESULTS.md` 里标注图是用哪一版
+版式出的。
 
 ## 维护约定
 
@@ -108,3 +129,9 @@ multi = plot_te_multi(["runs/a", "runs/b"], "fig/cmp.png", labels=["a", "b"])
 - 不要在调用方临时改 rcParams 或字号；需要新样式（例如双栏多 panel）优先在
   `plotting.py` 里加函数，而不是复制一份画图代码；
 - 文献图只作版式参考，不复制其数据或配色。
+
+## 版本记录
+
+- **2026.12**：y 轴标签只写 `T(E)`（去掉 `(G_0)`）；`T(E_F)`/`G/G0` 注释改为默认
+  关闭（`annotate=True` / `--annotate` 才画）；x 轴自动留 0.5% 边距，边缘整刻度
+  （如 ±2 eV）不再被裁掉；右侧 y 轴不画刻度（左侧保留）。

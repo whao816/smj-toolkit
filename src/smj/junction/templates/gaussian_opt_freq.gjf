@@ -1,9 +1,11 @@
 %chk={name}.chk
+%mem={mem}
 %nprocshared={nproc}
-# opt freq {method}/{basis} scf=(xqc,maxcycle=512) int=ultrafine fchk{route_extra}
+# opt {freq} {method}/{basis} scf=(xqc,maxcycle=512) int=ultrafine fchk{route_extra}
 
 {name}
 
 {charge} {multiplicity}
 {coordinates}
 
+{basis_block}

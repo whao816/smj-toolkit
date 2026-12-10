@@ -21,6 +21,7 @@ from smj.plotting import (  # noqa: E402
     STYLE_VERSION,
     log_floor,
     plot_te,
+    plot_te_compare,
     plot_te_multi,
     read_curve,
     resolve_te,
@@ -68,6 +69,7 @@ def test_style_is_scoped_and_does_not_leak(workdir):
         assert matplotlib.rcParams["axes.linewidth"] == STYLE["axes.linewidth"]
         assert matplotlib.rcParams["xtick.direction"] == "in"
         assert matplotlib.rcParams["xtick.top"] is True
+        assert matplotlib.rcParams["ytick.right"] is False
         assert matplotlib.rcParams["legend.frameon"] is False
     assert matplotlib.rcParams["axes.linewidth"] == before
 
@@ -91,7 +93,7 @@ def test_plot_te_annotates_fermi_values(workdir):
     energies, transmission = _spectrum()
     te = _write_te(workdir / "TE.dat", energies, transmission)
 
-    meta = plot_te(te, workdir / "T_E.png", result={
+    meta = plot_te(te, workdir / "T_E.png", annotate=True, result={
         "fermi_nearest": {"E_minus_Ef_eV": 0.0, "T": 0.12},
         "L0": 0.25,
     }, return_figure=True)
@@ -101,6 +103,25 @@ def test_plot_te_annotates_fermi_values(workdir):
     assert any("0.25" in text for text in texts)
     # 统一版式：不画网格
     assert not any(line.get_visible() for line in ax.get_xgridlines())
+
+
+def test_plot_te_default_has_no_number_annotations(workdir):
+    """默认只画曲线：y 轴写 T(E)、不标 T(E_F)/G/G0、边缘整刻度可见、右侧 y 轴无刻度。"""
+    energies = [-1.99837 + 0.005 * i for i in range(801)]
+    transmission = [5.0e-4 + 1.0e-3 * math.sin(i / 40.0) ** 2 for i in range(801)]
+    te = _write_te(workdir / "TE.dat", energies, transmission)
+
+    meta = plot_te(te, workdir / "T_E.png", formats=("png",), dpi=120,
+                   return_figure=True)
+    _fig, ax = meta["figure"]
+    texts = [item.get_text() for item in ax.texts]
+    assert all("T(E_F)" not in text and "G/G" not in text for text in texts)
+    assert ax.get_ylabel() == r"$T(E)$"
+    # 数据从 −1.9984 eV 起；留边后 −2 / +2 都应落在窗口内
+    lo, hi = ax.get_xlim()
+    assert lo <= -2.0 and hi >= 2.0
+    # 右侧 y 轴不画刻度（左侧保留）
+    assert not any(tick.tick2line.get_visible() for tick in ax.yaxis.get_major_ticks())
 
 
 def test_plot_te_linear_scale_and_xlim(workdir):
@@ -133,6 +154,40 @@ def test_plot_te_multi_uses_fixed_palette(workdir):
     assert colors[0] == PALETTE[0] and colors[1] == PALETTE[1]
     assert ax.get_legend() is not None
     assert (workdir / "overlay.png").is_file()
+
+
+def test_plot_te_compare_panels_annotates_each_run(workdir):
+    """并排对比：每个 run 一个 panel，(a)(b) 角标；(annotate=True 时) 各自 T(E_F)/G/G0 注释。"""
+    energies, transmission = _spectrum()
+    first = _write_te(workdir / "run_a" / "aitranss_te" / "TE.dat", energies, transmission)
+    second = _write_te(workdir / "run_b" / "aitranss_te" / "TE.dat", energies,
+                       [value * 0.5 for value in transmission])
+    for run, t_ef in (("run_a", 0.12), ("run_b", 0.06)):
+        results = workdir / run / "junction_analyze" / "results.json"
+        results.parent.mkdir(parents=True, exist_ok=True)
+        results.write_text(json.dumps({"fermi_nearest": {"E_minus_Ef_eV": 0.0, "T": t_ef},
+                                       "L0": t_ef}), encoding="utf-8")
+
+    meta = plot_te_compare([first, second], labels=["run-a", "run-b"],
+                           formats=("png",), return_figure=True, annotate=True)
+
+    assert meta["layout"] == "panels"
+    assert meta["panels"] == 2
+    assert [curve["label"] for curve in meta["curves"]] == ["run-a", "run-b"]
+    # 缺省输出：第一个 run 的 junction_analyze/T_E_overlay.png
+    assert meta["path"] == str(workdir / "run_a" / "junction_analyze" / "T_E_overlay.png")
+    assert (workdir / "run_a" / "junction_analyze" / "T_E_overlay.png").is_file()
+
+    _fig, axes = meta["figure"]
+    fig_axes = list(axes)
+    assert len(fig_axes) == 2
+    assert [ax.get_title() for ax in fig_axes] == ["run-a", "run-b"]
+    texts = [item.get_text() for ax in fig_axes for item in ax.texts]
+    assert any("(a)" in text for text in texts)
+    assert any("(b)" in text for text in texts)
+    assert any("0.12" in text for text in texts)
+    # 共享 log y 轴：两个 panel 的 ylim 相同，便于横向比较
+    assert fig_axes[0].get_ylim() == fig_axes[1].get_ylim()
 
 
 def test_log_floor_and_read_curve_round_trip(workdir):
@@ -230,7 +285,7 @@ def test_plot_te_auto_spin_polarized_draws_two_panels(workdir):
     te = _write_te_spin(workdir / "aitranss_te" / "TE.dat", energies, alpha, beta)
 
     meta = plot_te(te, workdir / "T_E_spin.png", formats=("png",), dpi=120,
-                   panel="a", return_figure=True)
+                   panel="a", annotate=True, return_figure=True)
 
     assert meta["spin"] == "polarization"
     assert meta["channels"] == 2
