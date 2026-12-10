@@ -2,6 +2,109 @@
 
 本项目遵循语义化版本（0.x 阶段：次版本可含不兼容变更；rc 视为发布候选）。
 
+## 未发布
+
+### E_F 灵敏度诊断（C0）
+
+- 新增 `smj analyze --fermi-sensitivity`：在同一份 `TE.dat` 上把费米能平移
+  ±`--shift-ev`（默认 10 meV）重算 G 与 S/κe，得到 `dlnG_dEf_per_eV`、
+  `dS_dEf_uV_per_K_per_eV`、`dke_dEf_pW_per_K_per_eV`；`--target G/G0`（可重复）
+  反解"要把 G 拉到目标值需要移动多少 eV"，并按量级给**方向性**归因（≤0.05 eV
+  对齐误差 / 0.05–0.30 eV PBE 能隙或谱形 / >0.30 eV 接触几何）。
+- 为什么值得先做：0.1–0.3 eV 是 PBE 电子结构误差量级，几 meV 是接触构型量级。
+  这一步零集群成本，却能先回答"偏差到底归因到哪一类"，再决定要不要改几何。
+- `smj.analysis.fermi_sensitivity()`（schema `smj.fermi-sensitivity.v1`），结果写
+  `<run>/junction_analyze/fermi-sensitivity.json`。**不写判据字段、不改 verdict**
+  ——归因是提示，不参与任何 `passed`/`failed` 判定。
+- 采样守卫：费米窗内 `∫w dE` 偏离 1 或步长 > kBT 时报 `status: underresolved`
+  并拒绝反解（demo 数据 0.2 eV 步长即属此类），而不是给出不可信的 ΔE_F。
+- 反解附带 `grid.reachable_G_over_G0`（可平移范围内 G 的可达区间），让"不可达"
+  自带证据：BDT 的区间下限约 0.041 G0，即使把费米能推到合法边界也到不了文献
+  的 0.011–0.020——说明该偏差不是费米能对齐问题。
+
+### 不确定度预算（C1）
+
+- 新增 `smj budget RUN [--variant DIR ...] [--kconv PATH]`：把一次结果的不确定度
+  拆成两栏——**A 类可 RSS**（k 点、积分网格、能量窗、E_F 对齐，`u_A = sqrt(Σu_i²)`）
+  与 **B 类单边带**（基组档、团簇尺寸、泛函、锚定化学，逐项列出）。两栏之间
+  **不做任何算术合并**：共模误差做 RSS 会把 25× 的偏差压成 ±5%（D1/D5）。
+- 新增 `smj.uncertainty`（schema `smj.uncertainty.v1`）：`richardson()/gci()`
+  带加密比前置校验（r 不恒定、序列不单调、相邻两档相同、观测阶 >6 或差异
+  低于双精度噪声底，一律拒绝报 GCI，降级 `two_level_rect` / `below_resolution` /
+  `noise_limited` 并写明原因）；`assert_same_protocol()` 拒绝跨 `protocol_sha256`
+  合成（light/tight 是 method variation，不是 repeatability）。
+- 缺数据的轴写 `status: not_assessed`，不写 0——0 会被读成"这项没问题"。
+- 三个体系实测只有 3 个 A 项有数，`k_points`/`siesta_quadrature` 全部缺数据
+  （这三个 run 从未做过 k 网格加密与 η 成对 run）。结论：A 类不确定度**几乎
+  全部来自 E_F 对齐**（0.0124 / 0.0202 / 0.0322 dex），且当前 1% 的收敛门限
+  已低于这条不确定度地板——再收紧门限不会让结果更可信。
+- `richardson()` 的所有分支（正常 GCI 与 `two_level_rect` / `below_resolution` /
+  `noise_limited` 三条降级路径）都返回 `derived_order` 键，不可用时为 `None`；
+  此前降级分支缺该键，调用方按索引取会 `KeyError`。
+- C1 的机械验收口径（2026-12-10 按实际数据调整）：**至少 3 个 A 项有数，且其余
+  A 项显式 `not_assessed`**。补 k 点与 η 的成对 run 是独立的后续项（要重算），
+  不并入 C1；门限维持 1%，因为 1% 已低于不确定度地板。
+- 结果写 `<run>/junction_analyze/uncertainty.json`；**不改 verdict、不进判据**。
+
+### 报告 §0.3 不确定度（C2）
+
+- `smj report` 新增 `## 0.3 不确定度`：**两栏并列**——A 类合成值 `u_A` 与
+  B 类单边带，报告里永不合并。附主导项及其占 `u_A` 的份额、`not_assessed`
+  清单，并明确写"缺项意味着 u_A 是**下限**"。
+- 预算文件缺失时写"未做预算 … 不等于「不确定度为 0」"，不静默省略；
+  变体与基线 `protocol_sha256` 不同时，单独标出"单边带是协议差 + 因素差的
+  上界"。
+- 已知缺口：transiesta 后端（`siesta/report.py`）走独立渲染路径，尚未接 0.3 节。
+
+### 蜕变关系（C7–C8）
+
+- 新增 `src/smj/metamorphic.py`：关系登记表 + 评测器。三种关系
+  （`invariance` / `bounded_change` / `known_violation`）与五种结果
+  （`passed` / `violated` / `known_violation` / `unexpectedly_passed` /
+  `not_assessed`）。关系写在 `RELATIONS`，数据写在 `metamorphic/dataset.yaml`，
+  两者分开——CI 用合成夹具测关系本身，真实产物只在本地评估。
+- 只读已有产物，不提交任何计算（AGENTS.md）；缺数据一律 `not_assessed`，
+  绝不静默跳过。
+- 首批三条：`tip_direction_invariance`（本机无成对 run）、
+  `k_mesh_steps_decay`（**通过**：+22.85% → +5.65%）、
+  `cluster_size_invariance`（登记为 `known_violation`，ratchet 冻结）。
+- `smj verify --metamorphic [--dataset PATH]`：`violated`/`unexpectedly_passed`
+  退出 1，`not_assessed` 单列 `SKIP` 不算失败；CI 的 wheel 冒烟步骤也跑一次。
+
+### 判据余量与最脆弱闸门（C4–C6）
+
+- 每条判据现在带 `margin`：到最近通过边界的距离（原单位）、跨过它所需的
+  相对变化（`relative`）、以及侧别。无口径/无数值/无距离的情形各报显式状态
+  （`no_margin` / `no_value` / `no_band`），不留空——留空会被读成"没有风险"。
+- `physics_verdict()` 增 `nearest_flip`（按 `|relative|` 排序的"最脆弱闸门"）
+  与 `margin_summary`；`smj report` 的 `## 0.1` 增一行
+  "最脆弱闸门 | `判据` 距上界余 x 单位；值再增 y% 即翻面"。
+- 余量在**归约处**统一补（`criteria.annotate_margins`），覆盖 `validate.py`、
+  `phonon/checks.py`、`run_criteria` 三条各自独立的构造器。
+- `JUDGMENT_SCHEMA` → `smj.judgment.v3`（只追加字段；判定归约一字未改）。
+
+### demo 基线写入收口（C14）
+
+- `scripts/gen_demo_reference.py` 的**写入侧**加守卫：重写基线只允许新增键
+  （新 demo 谱、新字段、新顶层键）。既有键的值变化时拒绝写入并逐条列出差异，
+  必须显式 `--force` 覆盖——此前重跑脚本会无条件覆盖，"把红改成绿"。
+- `--update` 是写入模式的显式写法。`--check` 继续不变，CI 的 demo job 早已在跑。
+
+### 基准锚点表与评估层级（C9–C10）
+
+- 新增 `smj benchmark <run>`：把两张文献基准表转成机器可读的锚点，**双列并排**
+  输出——同锚定的计算文献值与实验结果各自成列，比值用 `×` 不用 `%`。
+  只印一列必然误导：BDT 对 Strange 2008 PBE 是 ×1.16，对实验是 ×13.9～×25.4。
+- "名字相同、体系不同"的实验值（2CN 的 Miao 2022、AZ 的 2,6-azulene）标
+  `comparable=False`，单列"不可直接对标"，不参与比值；AZ 在计算侧没有同锚定
+  文献锚点这一事实也写进输出。
+- 新增 `confidence` 三层：`numerical`（有没有不确定度预算）、`physical`
+  （有没有适用且通过/失败的物理闸门）、`external`（有没有独立复现产物）。
+  取值只有 `assessed / not_assessed`，**刻意不用 passed/failed**——它描述
+  "查到了哪一层"，不描述"好不好"。报告 §0.1 增"评估层级"行；没有判定表时
+  降级为一行文字，不允许静默省略。
+- `results.json` 与 `manifest.json` 都带该快照；报告用真实 verdict 重算。
+
 ## 0.4.2 (2026-12-09)
 
 **发布摘要**：可信度与可复现补强，计算口径不变。判定指纹改为覆盖全部会改变
@@ -494,7 +597,7 @@
 
 ## 0.2.2rc2 — 2026-11-23
 
-相对 0.2.2rc1（`04739ba`，24 个提交）：① 自由基/开壳层支线 S1–S8——Hirshfeld 自旋分区、
+相对 0.2.2rc1（`04739ba`，25 个提交）：① 自由基/开壳层支线 S1–S8——Hirshfeld 自旋分区、
 自旋分辨 Seebeck 与分通道判据、破缺对称局部证据与端到端集成回归、开壳层协议自检、
 `smj spin` 汇总子命令；② 11-21/11-22 三轮复审修复（判定链指纹、run_spec 执行面哈希、
 原子写、CLI 契约、打包与 P2 八项）；③ light/tight 与 vdW 开关整链验证记录、DFT 方法
@@ -1542,7 +1645,7 @@ P0 让报告"说出了"自旋通道，但证据仍只有 `TE.dat` 的两列透�
 - 补全分发元数据：`readme` 长描述、authors、keywords、classifiers（Python 3.10–3.12 / Linux / Science）。
 - `scripts/build_wheel.py` 支持 `--sdist`：同时产出可复现的 wheel 与 sdist（固定时间戳、排序、RECORD sha256 自检）。
 - 版本号升至 0.2.0rc1；`smj verify` 在从 wheel 解包的环境下通过。
-- 新增 GitHub Actions CI（`.github/workflows/ci.yml`）：pytest 矩阵 Python 3.10–3.14（Ubuntu）与 3.12（Windows），
+- 新增 GitHub Actions CI（`.github/workflows/ci.yml`）：pytest 矩阵 Python 3.10–3.14（Ubuntu）与 3.12–3.14（Windows），
   以及 wheel/sdist 构建 + 干净 venv 安装冒烟（`smj verify` / `smj init` / `smj plan`）。
 
 ### 验证
@@ -1596,6 +1699,6 @@ P0 让报告"说出了"自旋通道，但证据仍只有 `TE.dat` 的两列透�
 
 - 独立 wheel 打包、`smj verify` 安装自检、vendored junction 本地补丁（F1/F2/F4）。
 
-## 0.1.0 — 2026-11-10
+## 0.1.0 — 2026-11-11
 
 - 首个独立包：六阶段编排、状态机、Slurm/SSH 传输层、Landauer 后处理。

@@ -1344,6 +1344,23 @@ def cmd_pdos(args: argparse.Namespace) -> int:
 
 def cmd_analyze(args: argparse.Namespace) -> int:
     config = _load_config(args)
+    if getattr(args, "fermi_sensitivity", False):
+        from .analysis import fermi_sensitivity
+
+        temp = getattr(getattr(config, "transport", None), "temperature", None)
+        run_dir = Path(config.run_dir)
+        data = fermi_sensitivity(
+            args.te or run_dir,
+            temperature=float(temp if temp else 300.0),
+            shift_ev=float(args.shift_ev),
+            targets=list(args.target or ()),
+            output=run_dir / "junction_analyze" / "fermi-sensitivity.json",
+        )
+        if args.json:
+            _emit_json(data)
+        else:
+            _print_mapping(data, title="fermi-sensitivity: %s" % config.name)
+        return EXIT_OK
     if config.transport.backend == "transiesta":
         from shutil import copyfile
         from .siesta.io import read_json
@@ -1381,6 +1398,86 @@ def cmd_analyze(args: argparse.Namespace) -> int:
     return EXIT_OK if ok else EXIT_FAILED
 
 
+def cmd_budget(args: argparse.Namespace) -> int:
+    """不确定度预算：A 类可 RSS、B 类只给单边带，两栏不合并（C1）。"""
+    from .uncertainty import budget, render_markdown, write_budget
+
+    run_dir = Path(args.run).resolve()
+    try:
+        result = budget(
+            run_dir,
+            variants=[str(item) for item in (args.variant or ())],
+            kconv=args.kconv,
+            temperature=float(args.temperature),
+            alignment_uncertainty_ev=float(args.alignment_ev),
+        )
+    except (OSError, ValueError, SmjError) as exc:
+        print("错误: %s" % exc, file=sys.stderr)
+        return EXIT_FAILED
+    target = (Path(args.output) if args.output
+              else run_dir / "junction_analyze" / "uncertainty.json")
+    write_budget(result, target)
+    if args.json:
+        _emit_json(result)
+    else:
+        print(render_markdown(result))
+        print("已写 %s" % target)
+    return EXIT_OK
+
+
+def cmd_benchmark(args: argparse.Namespace) -> int:
+    """文献锚点双列：同锚定化学的计算值与实验值并排（C9）。
+
+    双列是这条命令的全部意义：BDT 对 Strange 2008 的 PBE 0.24 是 +16%（好），
+    对实验 0.011–0.020 是 14–25×（差）。只印一列必然误导。
+    """
+    from . import benchmarks
+
+    family = (args.family or "").strip().lower()
+    if not family and args.run:
+        family = _BENCHMARK_FAMILY_ALIAS.get(Path(args.run).resolve().name.lower(), "")
+    if not family:
+        print("错误: 需要 --family（可选：%s）" % ", ".join(benchmarks.families()),
+              file=sys.stderr)
+        return EXIT_FAILED
+
+    value: float | None = None
+    if args.run:
+        from .uncertainty import log10_conductance
+
+        try:
+            value = 10.0 ** log10_conductance(Path(args.run).resolve(),
+                                             temperature=float(args.temperature))
+        except (OSError, ValueError, SmjError) as exc:
+            print("错误: %s" % exc, file=sys.stderr)
+            return EXIT_FAILED
+
+    if value is None:
+        payload = benchmarks.anchors(family)
+    else:
+        try:
+            payload = benchmarks.compare(value, family)
+        except SmjError as exc:
+            print("错误: %s" % exc, file=sys.stderr)
+            return EXIT_FAILED
+
+    if args.json:
+        _emit_json(payload)
+    else:
+        print(benchmarks.render(payload))
+    return EXIT_OK
+
+
+#: run 目录名 → 锚点表家族。只登记确实同锚定化学的；名字像但体系不同的
+#: （2CN vs Miao 2022、AZ vs 2,6-azulene-thiochroman）仍走同族，但实验行标
+#: ``comparable=False``，不比比值。
+_BENCHMARK_FAMILY_ALIAS = {
+    'bdt': 'bdt', '2cn': '2cn', 'az': 'az', 'azulene': 'az', 'bpy': 'bpy',
+    'sme': 'smeph', 'bda': 'bda', 'ppd': 'bda', 'hda': 'hda',
+    'odt': 'odt', 'hdt': 'odt', 'c8': 'odt', 'c60': 'c60', 'fullerene': 'c60',
+}
+
+
 def cmd_plot(args: argparse.Namespace) -> int:
     """统一版式画 T(E)：单条 -> 一张图；多个 input -> 默认同坐标系叠加，
     ``--layout panels`` 时每个 run 一个 panel（(a)(b)…，带 T(E_F)/G/G0 注释）。"""
@@ -1416,6 +1513,7 @@ def cmd_plot(args: argparse.Namespace) -> int:
                 base = te_files[0].parent
             out = base / ("T_E.png" if len(te_files) == 1 else "T_E_overlay.png")
     figsize = args.figsize or "single"
+
     common = dict(scale=args.scale, figsize=figsize, formats=formats, dpi=args.dpi,
                   xlim=args.xlim, ylim=args.ylim, title=args.title, panel=args.panel,
                   spin=args.spin)
@@ -1794,6 +1892,31 @@ def cmd_verify(args: argparse.Namespace) -> int:
     except Exception as exc:  # noqa: BLE001
         check("stages", False, "smj.stages 不可导入: %s" % exc)
 
+    if getattr(args, "metamorphic", False):
+        from . import metamorphic as _metamorphic
+
+        dataset = (Path(args.dataset) if args.dataset
+                   else Path.cwd() / _metamorphic.DEFAULT_DATASET)
+        try:
+            payload = _metamorphic.evaluate(_metamorphic.load_dataset(dataset))
+        except Exception as exc:  # noqa: BLE001
+            check("metamorphic-dataset", False,
+                  "%s 不可用: %s" % (dataset, exc), severity="warning")
+        else:
+            display = {"passed": "ok", "known_violation": "frozen",
+                       "not_assessed": "SKIP", "violated": "FAIL",
+                       "unexpectedly_passed": "FAIL"}
+            for item in payload["relations"]:
+                status = item["status"]
+                # ``known_violation`` 是"该失败且确实失败"，登记表一致性成立；
+                # ``not_assessed`` 是没数据，既不算通过也不算失败，单列 SKIP。
+                consistent = status in ("passed", "known_violation", "not_assessed")
+                check("metamorphic:" + item["id"], consistent,
+                      "%s —— %s" % (status, item["detail"]),
+                      severity="error" if status == "violated" else "warning")
+                checks[-1]["result"] = display.get(status, "FAIL")
+                checks[-1]["status"] = status
+
     ok = all(item["ok"] for item in checks if item["severity"] == "error")
     if args.json:
         _emit_json({"ok": ok, "checks": checks})
@@ -1801,7 +1924,9 @@ def cmd_verify(args: argparse.Namespace) -> int:
     print("smj verify（%s）" % ("通过" if ok else "未通过"))
     _print_table(
         ("check", "result", "detail"),
-        [(item["check"], "ok" if item["ok"] else "FAIL", item["detail"])
+        [(item["check"],
+          item.get("result") or ("ok" if item["ok"] else "FAIL"),
+          item["detail"])
          for item in checks])
     return EXIT_OK if ok else EXIT_FAILED
 
@@ -2076,7 +2201,48 @@ def build_parser() -> argparse.ArgumentParser:
     analyze.add_argument("--force", action="store_true", help="覆盖已有分析结果")
     analyze.add_argument("--plot", nargs="?", const="", default=None, metavar="PATH",
                          help="同时出 T(E) 图（缺省写到 TE.dat 同目录 T_E_plot.png）")
+    analyze.add_argument("--fermi-sensitivity", action="store_true",
+                         help="只做 E_F 灵敏度诊断（不跑阶段）：±shift-ev 重算 G，"
+                              "并把目标 G/G0 反解成所需费米能平移量")
+    analyze.add_argument("--shift-ev", type=float, default=0.01, metavar="EV",
+                         help="灵敏度差分的费米能平移量（默认 0.01 eV）")
+    analyze.add_argument("--target", type=float, action="append", metavar="G_OVER_G0",
+                         help="反解目标电导 G/G0（可重复）；给出时报告所需 ΔE_F 与归因")
+    analyze.add_argument("--te", default=None, metavar="PATH",
+                         help="直接指定 TE.dat（默认取 run 的 aitranss_te/TE.dat）")
     analyze.set_defaults(handler=cmd_analyze)
+
+    budget = subparsers.add_parser(
+        "budget", help="不确定度预算（A 类 RSS / B 类单边带）",
+        description=("读一个 run 的 TE.dat，把不确定度拆成两栏：A 类（k 点、"
+                     "网格、能量窗、E_F 对齐）可 RSS；B 类（基组、团簇、泛函、"
+                     "锚定）只给单边带。两栏之间不做任何算术合并。"))
+    budget.add_argument("run", nargs="?", default=".", metavar="RUN",
+                        help="run 目录（含 aitranss_te/TE.dat；默认当前目录）")
+    budget.add_argument("--variant", action="append", default=None, metavar="DIR",
+                        help="同源变体目录（如 light/tight），只进 B 类单边带")
+    budget.add_argument("--kconv", metavar="PATH",
+                        help="siesta-kconv 的 kconv.json；缺省该轴写 not_assessed")
+    budget.add_argument("--temperature", type=float, default=300.0, metavar="K",
+                        help="温度（默认 300 K）")
+    budget.add_argument("--alignment-ev", type=float, default=0.01, metavar="EV",
+                        help="E_F 对齐误差的输入（默认 0.01 eV）")
+    budget.add_argument("-o", "--output", metavar="PATH",
+                        help="预算 JSON 路径（默认 <run>/junction_analyze/uncertainty.json）")
+    _add_common(budget, with_config=False)
+    budget.set_defaults(handler=cmd_budget)
+
+    benchmark = subparsers.add_parser(
+        "benchmark", help="文献锚点双列：同锚定化学的计算值与实验值并排（C9）",
+        description="把一次算例的 G/G0 同时对计算侧文献锚点与实验侧锚点各列一行。"
+                    "双列并排是刻意的：对 PBE 文献可能只差 16%，对实验可能差 20 倍。"
+                    "比值一律用 ×。comparable=False 的同名近邻只列不比。")
+    benchmark.add_argument("run", nargs="?", help="算例目录（可选；给了才算本计算/文献）")
+    benchmark.add_argument("--family", help="锚点家族：" + ", ".join(sorted(
+        {'bdt', '2cn', 'az', 'bpy', 'smeph', 'bda', 'hda', 'odt', 'c60'})))
+    benchmark.add_argument("--temperature", type=float, default=300.0, help="温度 (K)，默认 300")
+    _add_common(benchmark, with_config=False)
+    benchmark.set_defaults(handler=cmd_benchmark)
 
     pdos = subparsers.add_parser(
         "pdos", help="分组 PDOS（按 atom list 投影到 α/β，与 T(E) 同能量轴）",
@@ -2133,8 +2299,9 @@ def build_parser() -> argparse.ArgumentParser:
     plot.add_argument("--spin", choices=("auto", "mean", "channels", "polarization"),
                       default="auto",
                       help="自旋通道画法（默认 auto：TE.dat 有 α/β 两列时出双 panel）")
+
     plot.add_argument("--no-annotate", action="store_true",
-                      help="不标注 T(E_F) / G/G0")
+                      help="不标注 T(E_F) / G/G0（兼容旧用法；默认即不标注）")
     plot.set_defaults(handler=cmd_plot)
 
     review = subparsers.add_parser(
@@ -2197,8 +2364,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     verify = subparsers.add_parser(
         "verify", help="安装自检（依赖 / 模板 / 阶段模块）",
-        description="检查 Python、PyYAML、numpy、vendored junction、模板与阶段模块。")
+        description=("检查 Python、PyYAML、numpy、vendored junction、模板与阶段模块。"
+                     "``--metamorphic`` 额外评估蜕变关系（C7）：只读已有产物，"
+                     "不提交计算。"))
     _add_common(verify, with_config=False)
+    verify.add_argument("--metamorphic", action="store_true",
+                        help="额外评估 metamorphic/dataset.yaml 里的蜕变关系")
+    verify.add_argument("--dataset", default=None,
+                        help="蜕变关系数据集路径（默认 metamorphic/dataset.yaml）")
     verify.set_defaults(handler=cmd_verify)
 
     lead_fc = subparsers.add_parser(

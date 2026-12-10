@@ -1,0 +1,27 @@
+# 蜕变关系数据集（C7, 2026-12-09）
+#
+# 这份文件只登记**已有产物**与它们之间应有的关系，不提交任何计算
+# （AGENTS.md：不默认加跑对照/扫描）。缺项 = 没有成对数据，评估结果为
+# not_assessed；不要为了让表看起来通过而填一个凑出来的路径。
+
+relations:
+  # 首批关系 2：k 网格加密时 G 的相对变化必须逐级衰减。
+  # 链：bpy-siesta-flat --(k5)--> bpy-k5 --(+tb7)--> bpy-k5-tb7
+  # 实测步长：+22.85% / +5.65%（衰减约 4 倍）。
+  k_mesh_steps_decay:
+    chain:
+      - runs/siesta-flat-pair/bpy-k5/kconv.json
+      - runs/siesta-flat-pair/bpy-k5-tb7/kconv.json
+
+  # 首批关系 1（tip_direction: axis → lone_pair 不变）与关系 3
+  # （cluster_size: 37 → 60 Au 不变，已登记 known_violation）：
+  # 本机没有成对 run——只有 ttf-lone-pair（没有 axis 对照），
+  # 37/60 Au 的 spincheck 产物已不在磁盘上。补齐成对 run 后在这里加：
+  #
+  #   tip_direction_invariance:
+  #     a: runs/<axis-run>
+  #     b: runs/<lone-pair-run>
+  #
+  #   cluster_size_invariance:
+  #     a: runs/<37au-run>
+  #     b: runs/<60au-run>

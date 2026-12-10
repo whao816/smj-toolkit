@@ -47,9 +47,19 @@ class JunctionAnalyzeStage(Stage):
         if state.open_shell:
             # vendored analyze_te 对 α/β 取均值，只保总 G/S；这里保留分通道量。
             result["spin"] = analyze_te_spin(te, temperature=temperature)
-            results_path.write_text(
-                json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False),
-                encoding="utf-8")
+        # 2026-12-09 (C10)：把"查到了哪一层"写进 results.json。此处没有判定
+        # 结果（validate 还没跑），所以 physical 层按"没有判定结果"记；
+        # smj report 会用真实 verdict 重算并覆盖这一行。
+        from ..confidence import confidence as confidence_snapshot
+
+        # 测试桩里的 ctx 可能没有 layout；快照是附带信息，取不到就跳过，
+        # 不影响阶段本身（report 会重新算）。
+        _run_dir = getattr(getattr(ctx, "layout", None), "run_dir", None)
+        if _run_dir is not None:
+            result["confidence"] = confidence_snapshot(_run_dir)
+        results_path.write_text(
+            json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False),
+            encoding="utf-8")
         points = int(result.get("points") or 0)
         ctx.log("junction_analyze: %d 个能量点 → %s" % (points, results_path.name))
         notes = [

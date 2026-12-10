@@ -34,6 +34,8 @@ DEMO = ROOT / "demo"
 EXPECTED_COMMANDS = {
     "analyze",
     "audit",
+    "budget",
+    "benchmark",
     "conformers",
     "contacts",
     "ensemble",
@@ -272,7 +274,7 @@ def test_judgment_fingerprint_is_stable_and_hex():
     first = judgment_fingerprint()
     assert first == judgment_fingerprint()  # lru_cache 语义
     assert len(first) == 64 and all(ch in "0123456789abcdef" for ch in first)
-    assert JUDGMENT_SCHEMA == "smj.judgment.v2"
+    assert JUDGMENT_SCHEMA == "smj.judgment.v3"
 
 
 def test_judgment_sources_cover_verdict_modules():

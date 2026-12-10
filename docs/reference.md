@@ -146,6 +146,25 @@
 | `smj analyze` | `--debug` | 出错时打印完整 traceback |
 | `smj analyze` | `--force` | 覆盖已有分析结果 |
 | `smj analyze` | `--plot` | 同时出 T(E) 图（缺省写到 TE.dat 同目录 T_E_plot.png） |
+| `smj analyze` | `--fermi-sensitivity` | 只做 E_F 灵敏度诊断（不跑阶段）：±shift-ev 重算 G，并把目标 G/G0 反解成所需费米能平移量 |
+| `smj analyze` | `--shift-ev` | 灵敏度差分的费米能平移量（默认 0.01 eV） |
+| `smj analyze` | `--target` | 反解目标电导 G/G0（可重复）；给出时报告所需 ΔE_F 与归因 |
+| `smj analyze` | `--te` | 直接指定 TE.dat（默认取 run 的 aitranss_te/TE.dat） |
+| `smj budget` | `run` | run 目录（含 aitranss_te/TE.dat；默认当前目录） |
+| `smj budget` | `--variant` | 同源变体目录（如 light/tight），只进 B 类单边带 |
+| `smj budget` | `--kconv` | siesta-kconv 的 kconv.json；缺省该轴写 not_assessed |
+| `smj budget` | `--temperature` | 温度（默认 300 K） |
+| `smj budget` | `--alignment-ev` | E_F 对齐误差的输入（默认 0.01 eV） |
+| `smj budget` | `-o`, `--output` | 预算 JSON 路径（默认 <run>/junction_analyze/uncertainty.json） |
+| `smj budget` | `-q`, `--quiet` | 不打印进度信息 |
+| `smj budget` | `--json` | 以 JSON 输出结果 |
+| `smj budget` | `--debug` | 出错时打印完整 traceback |
+| `smj benchmark` | `run` | 算例目录（可选；给了才算本计算/文献） |
+| `smj benchmark` | `--family` | 锚点家族：2cn, az, bda, bdt, bpy, c60, hda, odt, smeph |
+| `smj benchmark` | `--temperature` | 温度 (K)，默认 300 |
+| `smj benchmark` | `-q`, `--quiet` | 不打印进度信息 |
+| `smj benchmark` | `--json` | 以 JSON 输出结果 |
+| `smj benchmark` | `--debug` | 出错时打印完整 traceback |
 | `smj pdos` | `-c`, `--config` | 配置文件路径（默认 smj.yaml） |
 | `smj pdos` | `-q`, `--quiet` | 不打印进度信息 |
 | `smj pdos` | `--json` | 以 JSON 输出结果 |
@@ -175,7 +194,7 @@
 | `smj plot` | `--labels` | 多条曲线叠加时的图例标签（逗号分隔） |
 | `smj plot` | `--layout` | 多个 input 时的排布：overlay 同一坐标系叠加（默认）；panels 每个 run 一个 panel（(a)(b)…，各自带 T(E_F)/G/G0 注释），缺省写到每个 run 的 junction_analyze/T_E_overlay.png |
 | `smj plot` | `--spin` | 自旋通道画法（默认 auto：TE.dat 有 α/β 两列时出双 panel） |
-| `smj plot` | `--no-annotate` | 不标注 T(E_F) / G/G0 |
+| `smj plot` | `--no-annotate` | 不标注 T(E_F) / G/G0（兼容旧用法；默认即不标注） |
 | `smj review` | `-c`, `--config` | 配置文件路径（默认 smj.yaml） |
 | `smj review` | `-q`, `--quiet` | 不打印进度信息 |
 | `smj review` | `--json` | 以 JSON 输出结果 |
@@ -205,6 +224,8 @@
 | `smj verify` | `-q`, `--quiet` | 不打印进度信息 |
 | `smj verify` | `--json` | 以 JSON 输出结果 |
 | `smj verify` | `--debug` | 出错时打印完整 traceback |
+| `smj verify` | `--metamorphic` | 额外评估 metamorphic/dataset.yaml 里的蜕变关系 |
+| `smj verify` | `--dataset` | 蜕变关系数据集路径（默认 metamorphic/dataset.yaml） |
 | `smj lead-fc` | `-q`, `--quiet` | 不打印进度信息 |
 | `smj lead-fc` | `--json` | 以 JSON 输出结果 |
 | `smj lead-fc` | `--debug` | 出错时打印完整 traceback |

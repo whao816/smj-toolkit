@@ -39,7 +39,11 @@ ACCEPTED_STATUSES: tuple[str, ...] = ("collected", "skipped")
 AWAITING_STATUSES: tuple[str, ...] = ("finished",)
 
 #: 判定口径的 schema 版本。语义变更时递增；源文件指纹负责捕获实现变更。
-JUDGMENT_SCHEMA = "smj.judgment.v2"
+#: v3 (2026-12-09, C4/C5)：verdict 载荷**新增** ``nearest_flip`` 与
+#: ``margin_summary``，每条 check 新增 ``margin``。判定归约逻辑未变
+#: （gates/errs/warns 的口径一字未动），升版本是为了让消费方知道"多了字段"
+#: 而不是"结论仍由同一种载荷表达"。
+JUDGMENT_SCHEMA = "smj.judgment.v3"
 
 #: 参与判定指纹的显式模块（相对 ``smj/`` 包根）。
 #: 2026-12-09 (m02283 ①) 复核：只哈希 criteria/validate 不够 ——

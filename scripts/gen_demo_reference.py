@@ -11,6 +11,7 @@ demo/ 下的 TE.dat 是唯一随发布走的真实谱。以前它们只被"能�
 
     python scripts/gen_demo_reference.py            # 重写 demo/demo-reference.json
     python scripts/gen_demo_reference.py --check    # 只校验，不一致返回 1
+    python scripts/gen_demo_reference.py --force    # 允许改动既有值（须说明原因）
 
 ``--check`` 守住的两件事是：谱文件被改动（te_sha256 变）与积分口径被改动
 （S/L0/ZT 变）。它按字段比较而不是比较整份文本（2026-11-20 修复）：
@@ -19,7 +20,9 @@ demo/ 下的 TE.dat 是唯一随发布走的真实谱。以前它们只被"能�
 级差异，逐字节比对会让 CI 在"什么都没改"的情况下变红。这里对数值字段用
 ``REL_TOL`` 比较，对哈希/点数/能量顺序等用精确比较。
 
-故意改参考值时请跑不带 ``--check`` 的形式并提交新文件。
+写入侧（2026-12-09，C14）：只允许**新增键**（新 demo 谱、新字段、新顶层键）。
+既有键的值发生变化时脚本拒绝写入并列出差异，必须显式 ``--force`` 覆盖——
+否则"重跑一次脚本"就能悄悄改掉回归基线。``--update`` 是写入模式的显式写法。
 """
 
 from __future__ import annotations
@@ -168,9 +171,44 @@ def compare_reference(expected: dict, current: dict) -> tuple[list[str], float]:
     return problems, worst
 
 
+def _flatten(payload, prefix: str = "") -> dict:
+    """把参考值拍平成 ``路径 → 标量``，供 :func:`diff_reference` 比较。"""
+    out: dict = {}
+    if isinstance(payload, dict):
+        for key, value in payload.items():
+            child = "%s/%s" % (prefix, key) if prefix else str(key)
+            out.update(_flatten(value, child))
+    else:
+        out[prefix] = payload
+    return out
+
+
+def diff_reference(old: dict, new: dict) -> tuple[list[str], list[str]]:
+    """比较两份参考值，返回 ``(被改动的既有键, 新增键)``。
+
+    写入基线**只允许新增**（新 demo 谱、新字段、新顶层键）。既有键的值变了
+    必须显式 ``--force``——否则"重跑一次脚本"就能悄悄把回归基线改掉，
+    这正是 2026-12-09 之前的行为（C14）。
+    """
+    old_flat = _flatten(old if isinstance(old, dict) else {})
+    new_flat = _flatten(new if isinstance(new, dict) else {})
+    changed: list[str] = []
+    for path, value in old_flat.items():
+        if path not in new_flat:
+            changed.append("%s: 被删除（原 %r）" % (path, value))
+        elif new_flat[path] != value:
+            changed.append("%s: %r → %r" % (path, value, new_flat[path]))
+    added = sorted(set(new_flat) - set(old_flat))
+    return changed, added
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="只校验，不一致返回 1")
+    parser.add_argument("--update", action="store_true",
+                        help="重写基线（只允许新增键；默认行为，写出来更清楚）")
+    parser.add_argument("--force", action="store_true",
+                        help="允许改动既有键的值（须在评审里说明原因）")
     parser.add_argument("--output", default=str(REFERENCE), help="输出路径")
     args = parser.parse_args(argv)
 
@@ -203,6 +241,32 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_file():
+        try:
+            current = json.loads(target.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            print("现有参考值不是合法 JSON: %s (%s)；用 --force 覆盖" % (target, exc),
+                  file=sys.stderr)
+            if not args.force:
+                return 1
+            current = None
+        if isinstance(current, dict):
+            changed, added = diff_reference(current, expected)
+            if added:
+                print("新增键 %d 个（允许）: %s"
+                      % (len(added), ", ".join(added[:8])
+                         + (" …" if len(added) > 8 else "")))
+            if changed:
+                detail = "\n  ".join(changed[:20])
+                if not args.force:
+                    print(
+                        "拒绝写入：%d 处既有值发生变化。基线只允许新增键，"
+                        "改动既有值必须带 --force 并在评审里说明原因。\n  %s"
+                        % (len(changed), detail),
+                        file=sys.stderr,
+                    )
+                    return 1
+                print("--force：覆盖 %d 处既有值\n  %s" % (len(changed), detail))
     target.write_text(text, encoding="utf-8", newline="\n")
     print("写入 %s（%d 份谱）" % (target, len(te_files())))
     return 0

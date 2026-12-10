@@ -99,6 +99,8 @@ SMJ 是在一套执行框架上跑的**三条计算链**：电子输运 FHI-aims
 | `smj siesta-kconv` | 比较两个 run 的横向 k 点收敛 | B 链出物理判定前 |
 | `smj contacts plan/compare` | 接触矩阵规划 / 已跑 run 对照 | 接触位点不确定 |
 | `smj analyze` / `plot` / `pdos` / `spin` | 独立复核、统一版式出图、PDOS、自旋汇总 | 结果解读 |
+| `smj budget` | 不确定度预算：A 类可 RSS、B 类只给单边带 | 报告写误差区间前 |
+| `smj benchmark` | 文献锚点双列：同锚定化学的计算值与实验值并排（比值用 ×） | 回答"准不准"时 |
 | `smj audit` / `verify` | 本地一致性检查 / 安装自检 | 排障 |
 | `smj lead-fc` / `thermal-compare` | 电极力常数资产 / 多 run 热导对照 | C 链 |
 

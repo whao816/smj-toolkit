@@ -29,7 +29,7 @@ import os
 import re
 from itertools import islice
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 #: analysis.json 的 schema 标识。
 ANALYSIS_SCHEMA = "smj.analysis.v1"
@@ -74,6 +74,16 @@ REFERENCE_ALIASES: dict[str, str] = {
     "T_EF_G0": "T(E_F)",
     "k_e": "k_e_pW_per_K",
 }
+
+#: fermi-sensitivity.json 的 schema 标识。
+FERMI_SENSITIVITY_SCHEMA = "smj.fermi-sensitivity.v1"
+
+#: 平移后的费米窗必须离采样端点至少这么多个 kBT，否则截断会污染差分。
+SENSITIVITY_WINDOW_MARGIN_KBT = 5.0
+
+#: E_F 反解的归因分级阈值（eV，启发式，不参与任何判据或 verdict）。
+SHIFT_LEVEL_ALIGNMENT_EV = 0.05
+SHIFT_FUNCTIONAL_GAP_EV = 0.30
 
 
 # --------------------------------------------------------------------------- #
@@ -351,6 +361,268 @@ def analyze_run(run_dir: str | Path | Any, *, temperature: float | None = None,
 def write_analysis(result: Mapping[str, Any], path: str | Path) -> Path:
     """把分析结果写到指定 JSON（幂等；供 CLI/测试直接调用）。"""
     return _write_json(result, path)
+
+
+# --------------------------------------------------------------------------- #
+# E_F 灵敏度诊断（可信度开发计划 C0）
+# --------------------------------------------------------------------------- #
+def _fmt(value: Any) -> str:
+    """把可能为 None 的数值格式化成短串（只用于 warnings/reason 文案）。"""
+    return "n/a" if value is None else "%.3g" % float(value)
+
+
+def shifted_moments(rows, temperature: float, delta_ev: float) -> dict[str, float]:
+    """把费米能平移 ``delta_ev`` 后重算 L0/L1/L2（同一采样轴，只平移权重）。
+
+    平移的是"相对费米能"：``E_F_new = E_F_old + δ`` 时，原先相对旧费米能为
+    ``e`` 的采样点相对新费米能变成 ``e − δ``，故权重取 ``w(e − δ)``。
+
+    ``coverage`` 是 ``∫w dE`` 的采样近似，窗完整落在采样范围内时≈1；显著偏离 1
+    说明平移把窗推出了采样范围，该点的矩不可用（调用方负责守卫）。
+    """
+    from smj.junction.landauer import minus_fermi_derivative, trapz  # lazy: vendored
+
+    e_ev = [row[1] for row in rows]
+    trans = [max(row[2], 0.0) for row in rows]
+    weights = [minus_fermi_derivative(e - delta_ev, temperature) for e in e_ev]
+    l0 = abs(trapz([t * w for t, w in zip(trans, weights)], e_ev))
+    l1 = trapz([e * t * w for e, t, w in zip(e_ev, trans, weights)], e_ev)
+    l2 = abs(trapz([e * e * t * w for e, t, w in zip(e_ev, trans, weights)], e_ev))
+    return {"L0": l0, "L1": l1, "L2": l2, "coverage": trapz(weights, e_ev)}
+
+
+def _classify_shift(delta_ev: float) -> dict[str, str]:
+    """把"需要移动多少费米能"翻成一个**方向性**归因（不是判据）。
+
+    分级是按量级给的启发式，不是物理定律：``≤0.05 eV`` 对齐误差本身即可解释；
+    ``0.05–0.30 eV`` 落在 PBE 能隙/谱形误差量级；``>0.30 eV`` 时"移动费米能"
+    已不是物理上可接受的解释，剩余偏差更可能来自接触几何/锚定化学。
+    """
+    d = abs(float(delta_ev))
+    if d <= SHIFT_LEVEL_ALIGNMENT_EV:
+        return {
+            "attribution": "level_alignment",
+            "attribution_basis": "|ΔE_F| ≤ %.2f eV：对齐误差本身即可解释"
+                                 % SHIFT_LEVEL_ALIGNMENT_EV,
+        }
+    if d <= SHIFT_FUNCTIONAL_GAP_EV:
+        return {
+            "attribution": "functional_gap",
+            "attribution_basis": "%.2f < |ΔE_F| ≤ %.2f eV：PBE 能隙/谱形误差量级"
+                                 % (SHIFT_LEVEL_ALIGNMENT_EV, SHIFT_FUNCTIONAL_GAP_EV),
+        }
+    return {
+        "attribution": "contact_geometry",
+        "attribution_basis": "|ΔE_F| > %.2f eV：单纯移动费米能已不合理，"
+                             "偏差更可能来自接触几何" % SHIFT_FUNCTIONAL_GAP_EV,
+    }
+
+
+def _solve_shift(rows, temperature: float, target_l0: float,
+                 lo_ev: float, hi_ev: float, *, scan_points: int = 161) -> float | None:
+    """在 ``[lo_ev, hi_ev]`` 上解 ``L0(δ) = target_l0``，返回离 0 最近的解。
+
+    ``L0(δ)`` 一般非单调，故先扫描找全部变号区间再逐个二分，取 ``|δ|`` 最小者
+    ——"最少移动多少费米能就能对上"才是归因上要回答的问题。
+    """
+    if target_l0 <= 0.0 or hi_ev <= lo_ev or scan_points < 3:
+        return None
+    span = hi_ev - lo_ev
+    grid = [lo_ev + span * i / (scan_points - 1) for i in range(scan_points)]
+    values = [shifted_moments(rows, temperature, d)["L0"] for d in grid]
+
+    def bisect(a: float, b: float, fa: float) -> float:
+        for _ in range(60):
+            mid = 0.5 * (a + b)
+            fm = shifted_moments(rows, temperature, mid)["L0"] - target_l0
+            if fm == 0.0:
+                return mid
+            if (fa < 0.0) == (fm < 0.0):
+                a, fa = mid, fm
+            else:
+                b = mid
+        return 0.5 * (a + b)
+
+    roots: list[float] = []
+    for i in range(scan_points - 1):
+        fa = values[i] - target_l0
+        fb = values[i + 1] - target_l0
+        if fa == 0.0:
+            roots.append(grid[i])
+        elif fa * fb < 0.0:
+            roots.append(bisect(grid[i], grid[i + 1], fa))
+    return min(roots, key=abs) if roots else None
+
+
+def fermi_sensitivity(te_path: str | Path, *, temperature: float = 300.0,
+                      shift_ev: float = 0.01,
+                      targets: Sequence[float] | None = None,
+                      output: str | Path | None = None) -> dict[str, Any]:
+    """E_F 灵敏度诊断：同一份 TE.dat 上把费米能平移 ±``shift_ev`` 重算 G。
+
+    为什么这能归因：G 主要由费米窗内 T(E) 的峰尾决定，而 G 随 E_F 的变化率可以
+    从**同一份透射谱**上零成本量出。于是若只需几十 meV 就能把 G 拉到文献值，偏差
+    可解释为对齐/能隙误差；若要移动 0.1–0.3 eV，则是 PBE 级电子结构误差；超过
+    0.3 eV 时"移动费米能"已不是可接受的解释，偏差更可能来自接触几何/锚定化学。
+
+    产出三个量（**不写判据字段、不改 verdict**——可信度计划 D-c 要求判定零漂移）：
+
+    * ``dlnG_dEf_per_eV`` —— G 对费米能的弹性；
+    * ``dS_dEf_uV_per_K_per_eV`` / ``dke_dEf_pW_per_K_per_eV`` —— S、κe 的斜率；
+    * ``inversion`` —— 目标 G/G0 对应的所需平移量与量级归因；
+    * ``grid.resolved`` —— 采样是否足以支撑差分（欠分辨时上述数字不可用）。
+
+    Parameters
+    ----------
+    te_path
+        TE.dat 本身、run 根目录或阶段目录（经 :func:`resolve_te` 定位）。
+    temperature
+        电子温度（K），与 ``analyze_te`` 同一口径。
+    shift_ev
+        差分平移量（eV），默认 10 meV。
+    targets
+        要反解的目标电导（``G/G0``），可重复；空表示只做灵敏度不做反解。
+    output
+        可选落盘路径（原子写）。
+    """
+    from smj.junction.landauer import analyze_te as _core  # lazy: vendored
+    from smj.junction.landauer import read_te_ordered, transport_moments
+
+    te = resolve_te(te_path)
+    rows, order = read_te_ordered(te)
+    baseline = _core(te, temperature=float(temperature))
+    window = baseline["thermal_window"]
+    quad = baseline["fermi_quadrature"]
+    kbt = float(window["kbt_ev"])
+    h = abs(float(shift_ev))
+    if h <= 0.0:
+        raise ValueError("shift_ev 必须为正：%r" % (shift_ev,))
+
+    plus = shifted_moments(rows, temperature, +h)
+    minus = shifted_moments(rows, temperature, -h)
+    l0 = float(baseline["L0"])
+    dln = None
+    if l0 > 0.0 and plus["L0"] > 0.0 and minus["L0"] > 0.0:
+        dln = (math.log(plus["L0"]) - math.log(minus["L0"])) / (2.0 * h)
+    dlog10 = None if dln is None else dln / math.log(10.0)
+
+    def _shifted_metrics(moments: dict[str, float]) -> dict[str, float] | None:
+        """平移后的 S/κe/ZT；任一矩为零时不可用（除零会给出 inf，不能进 JSON）。"""
+        if moments["L0"] <= 0.0 or moments["L1"] == 0.0:
+            return None
+        out = transport_moments(moments["L0"], moments["L1"], moments["L2"],
+                                temperature)
+        if not all(math.isfinite(v) for v in out.values()):
+            return None
+        return out
+
+    metrics_plus = _shifted_metrics(plus)
+    metrics_minus = _shifted_metrics(minus)
+
+    def _slope(key: str) -> float | None:
+        if metrics_plus is None or metrics_minus is None:
+            return None
+        return (metrics_plus[key] - metrics_minus[key]) / (2.0 * h)
+
+    dS = _slope("S_uV_per_K")
+    dke = _slope("k_e_pW_per_K")
+
+    ratio = quad.get("ratio")
+    step = quad.get("min_step_in_window_ev")
+    resolved = (ratio is not None and abs(float(ratio) - 1.0) <= 0.02
+                and step is not None and float(step) <= kbt)
+
+    lo = float(window["e_min_ev"]) + SENSITIVITY_WINDOW_MARGIN_KBT * kbt
+    hi = float(window["e_max_ev"]) - SENSITIVITY_WINDOW_MARGIN_KBT * kbt
+
+    # 可平移范围内 G 的可达区间：让"不可达"自带证据，而不是只说一句"没跨过"。
+    reachable_g = None
+    if hi > lo:
+        probe = [shifted_moments(rows, temperature, lo + (hi - lo) * i / 40.0)["L0"]
+                 for i in range(41)]
+        reachable_g = [min(probe), max(probe)]
+
+    inversions: list[dict[str, Any]] = []
+    for target in (targets or ()):
+        tgt = float(target)
+        entry: dict[str, Any] = {"target_G_over_G0": tgt}
+        reason = None
+        if tgt <= 0.0:
+            reason = "目标电导必须为正"
+        elif not resolved:
+            reason = ("网格在费米窗内欠分辨：ratio=%s, min_step=%s eV"
+                      % (_fmt(ratio), _fmt(step)))
+        elif hi <= lo:
+            reason = "采样范围不足以完整容纳平移后的费米窗"
+        if reason is not None:
+            entry.update({"reachable": False, "reason": reason})
+            inversions.append(entry)
+            continue
+        delta = _solve_shift(rows, temperature, tgt, lo, hi)
+        if delta is None:
+            entry.update({"reachable": False,
+                          "reason": "在可平移范围内 G 未跨过该目标"})
+        else:
+            got = shifted_moments(rows, temperature, delta)["L0"]
+            entry.update({
+                "reachable": True,
+                "delta_ev": delta,
+                "L0_at_delta": got,
+                "residual_rel": None if got <= 0.0 else (got - tgt) / tgt,
+            })
+            entry.update(_classify_shift(delta))
+        inversions.append(entry)
+
+    warnings = list(baseline.get("warnings") or ())
+    if not resolved:
+        warnings.append("费米窗内欠分辨：±shift_ev 差分与反解均不可用"
+                        "（需 min_step ≤ kBT 且 ∫w dE ≈ 1）")
+    if dln is None:
+        warnings.append("基线或平移后电导为 0，弹性无法计算")
+
+    result: dict[str, Any] = {
+        "schema": FERMI_SENSITIVITY_SCHEMA,
+        "source": str(te),
+        "temperature_K": float(temperature),
+        "points": len(rows),
+        "energy_order": order,
+        "status": "ok" if resolved else "underresolved",
+        "shift_ev": h,
+        "grid": {
+            "kbt_ev": kbt,
+            "thermal_window": window,
+            "fermi_quadrature": quad,
+            "resolved": resolved,
+            "valid_shift_range_ev": [lo, hi] if hi > lo else None,
+            "reachable_G_over_G0": reachable_g,
+        },
+        "baseline": {
+            "L0": l0,
+            "log10_G_over_G0_like": baseline["log10_G_over_G0_like"],
+            "S_uV_per_K": baseline["S_uV_per_K"],
+            "k_e_pW_per_K": baseline["k_e_pW_per_K"],
+            "ZT_electronic": baseline["ZT_electronic"],
+        },
+        "shifted": {
+            "G_at_plus": plus["L0"],
+            "G_at_minus": minus["L0"],
+            "coverage_at_plus": plus["coverage"],
+            "coverage_at_minus": minus["coverage"],
+            "S_uV_per_K_at_plus": None if metrics_plus is None
+            else metrics_plus["S_uV_per_K"],
+            "S_uV_per_K_at_minus": None if metrics_minus is None
+            else metrics_minus["S_uV_per_K"],
+        },
+        "dlnG_dEf_per_eV": dln,
+        "dlog10G_dEf_per_eV": dlog10,
+        "dS_dEf_uV_per_K_per_eV": dS,
+        "dke_dEf_pW_per_K_per_eV": dke,
+        "inversion": inversions,
+        "warnings": warnings,
+    }
+    if output is not None:
+        _write_json(result, output)
+    return result
 
 
 def orbital_alignment(te_path: str | Path, aims_out: str | Path, *,

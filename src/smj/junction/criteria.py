@@ -92,7 +92,9 @@ CRITERIA = [
      'note': 'transmission 产物存在性(程序语义); 缺失或不可解析时物理判据无法评估, 不得判 passed'},
 
     {'emitter': 'manual', 'name': 'grid_independence', 'kind': 'physical', 'gate': 'warn', 'implemented': True,
-     'band': [0.01, None], 'source': dict(THY, locator='—'),
+     'band': [0.01, None],
+     'margin': {'mode': 'below', 'bound': 0.01, 'unit': '%'},
+     'source': dict(THY, locator='—'),
      'note': '抽稀后 L0/L1/L2 相对变化 <1%(任务卡 §5.1.3); 本会话实测 <=0.09%'},
 
     {'emitter': 'stage_collect', 'name': 'electrodes_disjoint', 'kind': 'engineering', 'gate': 'error', 'implemented': True,
@@ -100,7 +102,9 @@ CRITERIA = [
      'note': 'aitranss 语义: 左右电极共享原子即终止(trans.f); 见 P0-4'},
 
     {'emitter': 'validate', 'name': 'au_s_bond', 'kind': 'physical', 'gate': 'warn', 'implemented': True,
-     'band': list(AU_S_BOND_BAND), 'source': dict(JAC, locator='摘要: Au(111)(sqrt3xsqrt3)R30-CH3S atop, '
+     'band': list(AU_S_BOND_BAND),
+     'margin': {'mode': 'inside', 'bounds': list(AU_S_BOND_BAND), 'unit': 'Å'},
+     'source': dict(JAC, locator='摘要: Au(111)(sqrt3xsqrt3)R30-CH3S atop, '
                                                        'NIXSW+S1s PhD, S-Au=2.42+-0.02 A'),
      'note': '实验锚点 Jackson 2009 2.42+-0.02 -> 带 [2.40, 2.44](2.44=2.42+0.02; 旧上端 2.49 '
              '无一手源)。Thygesen 2005 §V.2 的 d(Au-S)=2.40 A 是**采用 Stokbro 2003** 的模型'
@@ -110,7 +114,9 @@ CRITERIA = [
              '只报接触距离，均不适用'},
 
     {'emitter': 'run_criteria', 'name': 't_ef_resonance_attribution', 'kind': 'physical', 'gate': 'warn', 'implemented': True,
-     'band': [0.15, 1.0], 'source': dict(THY, locator='§V.2: 窄峰 -1.5/-1.0 eV, 宽峰 -3.0/+2.5 eV'),
+     'band': [0.15, 1.0],
+     'margin': {'mode': 'inside', 'bounds': [0.15, 1.0], 'unit': 'eV'},
+     'source': dict(THY, locator='§V.2: 窄峰 -1.5/-1.0 eV, 宽峰 -3.0/+2.5 eV'),
      'note': 'E_F±1.0 eV 内的显著透射峰按族归因(见 EXPECTED_RESONANCE): 无峰 -> pass; 峰落在'
              '预期通道侧且 |ΔE|∈[0.15,1.0] eV -> pass(物理信号已归因); 侧别不符/距 E_F 过近/'
              '通道未知 -> warn(需解释)。0.15 eV 下限取 PBE 半局域能级误差量级 0.1-0.3 eV'
@@ -118,7 +124,9 @@ CRITERIA = [
              '且 PBE 会把峰系统性推向 E_F(本管线 BDT -0.339 eV), 故不要求峰位复现文献值'},
 
     {'emitter': 'run_criteria', 'name': 'g_in_theory_band', 'kind': 'physical', 'gate': 'warn', 'implemented': True,
-     'band': [0.03, 0.4], 'source': dict(THY, locator='§V.2 + Fig.10 派生: 0.1 G0 x '
+     'band': [0.03, 0.4],
+     'margin': {'mode': 'inside', 'bounds': [0.03, 0.4], 'unit': 'G/G0'},
+     'source': dict(THY, locator='§V.2 + Fig.10 派生: 0.1 G0 x '
                                                        '(Ref.15 的 1/3 ... Ref.48 的 4)'),
      'evidence': 'derived',
      'note': '**派生包络**(非原文区间): 0.1 G0 的 1/3-4 倍 = [0.033, 0.4]; 原文同时承认 BDT '
@@ -131,7 +139,9 @@ CRITERIA = [
                               'G/G0≈T(E_F), 换分子族不作闸门 —— 2026-10-24 用户拍板')}},
 
     {'emitter': 'run_criteria', 'name': 'seebeck_sign', 'kind': 'physical', 'gate': 'error', 'implemented': True,
-     'band': [0, None], 'source': {'doi': '10.1126/science.1137149', 'locator': '摘要/正文'},
+     'band': [0, None],
+     'margin': {'mode': 'above', 'bound': 0.0, 'unit': 'µV/K'},
+     'source': {'doi': '10.1126/science.1137149', 'locator': '摘要/正文'},
      'note': 'Reddy 2007 +8.7+-2.1 与 Lee 2014 +7.4+-0.5 同号为正 -> 铁律判据',
      'applies_to': {'families': ('Au-BDT-Au',),
                     'basis': ('两篇实验均为 Au-BDT-Au(Reddy 2007/Lee 2014), 正号是该族实测'
@@ -144,14 +154,18 @@ CRITERIA = [
              '一侧时费米窗权重全在同一侧, L0/L1/L2 不是 E_F 处展开, S 无物理意义 -> failed'},
 
     {'emitter': 'run_criteria', 'name': 'te_thermal_window_coverage', 'kind': 'physical', 'gate': 'error', 'implemented': True,
-     'band': [MIN_THERMAL_COVERAGE, 1.0], 'source': None,
+     'band': [MIN_THERMAL_COVERAGE, 1.0],
+     'margin': {'mode': 'above', 'bound': float(MIN_THERMAL_COVERAGE), 'unit': 'fraction'},
+     'source': None,
      'note': '2026-11-20 复审 P1-1: 窗口跨 0 还不够 —— 覆盖权重 f(E_min)-f(E_max) 也必须 ≥0.95'
              '(≈ E_F ±3.66 kBT)。窄窗(实测 [-0.025,+0.001] eV, 覆盖 0.234)下截窗积分仍给出数, '
              '但 G 被低估(~4x)、S 的符号可被端点带偏; 这是数值约定而非物理常数, 故登记在 '
              'KNOWN_GAPS; 未过按"证据不足"(missing)归约 inconclusive, 不写成否证 H0'},
 
     {'emitter': 'run_criteria', 'name': 'te_fermi_quadrature', 'kind': 'physical', 'gate': 'error', 'implemented': True,
-     'band': [MIN_QUADRATURE_RATIO, 1.05], 'source': None,
+     'band': [MIN_QUADRATURE_RATIO, 1.05],
+     'margin': {'mode': 'inside', 'bounds': [float(MIN_QUADRATURE_RATIO), 1.05], 'unit': 'ratio'},
+     'source': None,
      'note': '2026-11-21 复审 R1: 覆盖判据只看端点, 与网格密度无关。E_F 附近网格不足以'
              '分辨费米窗时, 梯形求积把权重积分低估(实测 12 点/0.2 eV 步长: 比值 0.577、'
              '一阶矩 -1.96 kBT), 常数谱也报出 S=+169 uV/K。要求 权重积分/精确覆盖 >=0.95 '
@@ -184,13 +198,16 @@ CRITERIA = [
              '九条无法评估, 不得判 passed。刻意不含 te 字样'},
 
     {'emitter': 'validate', 'name': 'ph_relax_converged', 'kind': 'engineering', 'gate': 'error',
-     'implemented': True, 'band': [None, 1.0e-2], 'source': None,
+     'implemented': True, 'band': [None, 1.0e-2],
+     'margin': {'mode': 'below', 'bound': 1.0e-2, 'unit': 'eV/Å'},
+     'source': None,
      'note': '力常数精度的上游闸门: thermal_relax 的 max|F| <= 1e-2 eV/A, 且 '
              'control.in 里 sc_accuracy_forces 已显式设置。几何没收敛时后面 6N '
              '个位移全部白算, 不能用 scf_converged 顶替(后者只管 SCF 残差)'},
 
     {'emitter': 'validate', 'name': 'ph_band_top_zero', 'kind': 'physical', 'gate': 'error',
      'implemented': True, 'band': [None, 1.0e-6],
+     'margin': {'mode': 'below', 'bound': 1.0e-6, 'unit': 'T_ph'},
      'source': dict(LYN, locator='fcc-Au 声子色散, L 点最高支 4.71 THz'),
      'note': 'Au 声子带顶 4.71 THz = 19.5 meV(全 BZ 最高)之上不许有透射: '
              '须有带顶以上采样，且 T_ph(hw > 带顶) ≤ 1e-6。分子内 100-400 meV 高频模在带顶之上'
@@ -204,18 +221,23 @@ CRITERIA = [
 
     {'emitter': 'validate', 'name': 'ph_acoustic_limit', 'kind': 'physical', 'gate': 'error',
      'implemented': True, 'band': [None, 3.0],
+     'margin': {'mode': 'below', 'bound': 3.0, 'unit': 'T_ph'},
      'source': dict(SCH, locator='每通道 G_Q = pi^2 kB^2 T / 3h; 线性响应'),
      'note': 'T_ph(w->0) <= 3(**k 平均口径**)。Gamma 点折叠的 3x3 超胞里三条'
              '声学支给 3, 不是 3*N_k; 若求和未除 N_k 会得 3*9=27, 这条就是'
              '抓它的。物理上限: 每个声学支在 w->0 恰好 1'},
 
     {'emitter': 'validate', 'name': 'ph_asr_residual', 'kind': 'engineering', 'gate': 'warn',
-     'implemented': True, 'band': [None, 1.0e-3], 'source': None,
+     'implemented': True, 'band': [None, 1.0e-3],
+     'margin': {'mode': 'below', 'bound': 1.0e-3, 'unit': 'relative'},
+     'source': None,
      'note': '对三个刚性平移方向，完整器件行与互易输运分区的投影前相对残差都须 ≤ 1e-3。'
              '输运分区只保留器件到主层的接触耦合。缺分区证据时标记为未定。'},
 
     {'emitter': 'validate', 'name': 'ph_fc_symmetry', 'kind': 'engineering', 'gate': 'warn',
-     'implemented': True, 'band': [None, 5.0e-2], 'source': None,
+     'implemented': True, 'band': [None, 5.0e-2],
+     'margin': {'mode': 'below', 'bound': 5.0e-2, 'unit': 'relative'},
+     'source': None,
      'note': '力常数对称性 ||K-K^T||/||K|| < 5%。中心差分与有限收敛的力应当'
              '对称; 明显不对称说明力噪声大或正负位移没配对'},
 
@@ -232,7 +254,9 @@ CRITERIA = [
              '本次器件配置一致; 不一致时自能来自另一套几何, G_ph 无意义'},
 
     {'emitter': 'validate', 'name': 'ph_grid_independence', 'kind': 'engineering', 'gate': 'warn',
-     'implemented': True, 'band': [0.05, None], 'source': None,
+     'implemented': True, 'band': [0.05, None],
+     'margin': {'mode': 'below', 'bound': 0.05, 'unit': 'relative'},
+     'source': None,
      'note': '能量网格步长减半后 G_ph 相对变化 < 5%(声子侧对应电子链的 '
              'grid_independence)。只对同一 force_constants.npy 重算, 不重跑 DFT。'
              '(D14, 2026-11-25) 门限由 1% 重标为 5%: 本方法的被积函数在峰宽'
@@ -458,6 +482,132 @@ ALLOWED_ACTION = {'passed': '可进入发布(A5)/预测卡(A4)',
                   'failed': '停; 不得进入预测模式(任务卡 §7.3②)',
                   'inconclusive': '停; 须补数据或降级声明'}
 
+# ---------------------------------------------------------------------------
+# 判据余量 (C4, 2026-12-09): 判据值离"翻面"还有多远。
+#
+# 判定只回答"过/不过", 不回答"差多少"。报告读者因此无法区分"0.381 贴着上界
+# 0.40"与"0.05 稳在带中央"。这里给每条判据算一个余量:
+#
+#   margin    -- 到最近通过边界的距离, **原单位**; 正值 = 仍在通过侧, 负值 = 已越界
+#   relative  -- margin / |value|: 值再变化这个比例就会翻面(无量纲, 可跨判据比较)
+#   side      -- 最近的边界在下界('lower')还是上界('upper')
+#
+# 口径由 CRITERIA 条目的可选 ``margin`` 声明给出, 而不是从 ``band`` 猜:
+# 线上注册表里 ``band`` 的编码并不统一 —— ``grid_independence`` 的 band
+# ``[0.01, None]`` 里 0.01 是"不得超过"的阈值(不是可接受区间下界),
+# ``ph_relax_converged`` 的 ``[None, 0.01]`` 才是"可接受区间"。所以声明直接
+# 写明通过侧: ``inside``(带内通过) / ``below``(不超过上界) / ``above``(不低于下界)。
+#
+# 返回值里的 ``status`` 是本项**显式**的缺省理由, 不允许留空:
+#   computed   -- 有口径、有数值, 已算出
+#   no_value   -- 有 margin 口径, 但该 emitter 没给出数值(如 phonon/checks.py)
+#   no_margin  -- 有 band, 但没声明 margin 口径(尚未归类, 待补)
+#   no_band    -- 判据本身是布尔/存在性判据, 没有"距离"可言(如 te_present)
+# ---------------------------------------------------------------------------
+MARGIN_STATUSES = ('computed', 'no_value', 'no_margin', 'no_band')
+
+
+def criterion_margin(name, value) -> dict:
+    """算一条判据的余量; 任何算不出的情况都给出显式 ``status``。"""
+    spec = _spec(name)
+    if spec is None:
+        return {'status': 'no_band', 'reason': '判据未登记'}
+    decl = spec.get('margin')
+    if not isinstance(decl, dict) or not decl.get('mode'):
+        if spec.get('band'):
+            return {'status': 'no_margin', 'reason': '有 band 但未声明 margin 口径'}
+        return {'status': 'no_band', 'reason': '该判据没有距离口径'}
+    mode = decl.get('mode')
+    unit = decl.get('unit')
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return {'status': 'no_value', 'mode': mode, 'unit': unit,
+                'reason': '该 emitter 未给出数值'}
+    v = float(value)
+    if mode == 'inside':
+        lo, hi = decl.get('bounds') or (None, None)
+        cands = []
+        if lo is not None:
+            cands.append(('lower', v - float(lo)))
+        if hi is not None:
+            cands.append(('upper', float(hi) - v))
+        if not cands:
+            return {'status': 'no_margin', 'mode': mode, 'unit': unit,
+                    'reason': 'inside 口径缺 bounds'}
+        side, margin = min(cands, key=lambda item: abs(item[1]))
+    elif mode == 'below':
+        bound = decl.get('bound')
+        if bound is None:
+            return {'status': 'no_margin', 'mode': mode, 'unit': unit,
+                    'reason': 'below 口径缺 bound'}
+        side, margin = 'upper', float(bound) - v
+    elif mode == 'above':
+        bound = decl.get('bound')
+        if bound is None:
+            return {'status': 'no_margin', 'mode': mode, 'unit': unit,
+                    'reason': 'above 口径缺 bound'}
+        side, margin = 'lower', v - float(bound)
+    else:
+        return {'status': 'no_margin', 'mode': mode, 'unit': unit,
+                'reason': '未知 margin.mode: %r' % mode}
+    relative = (margin / abs(v)) if v else None
+    return {'status': 'computed', 'mode': mode, 'unit': unit, 'value': v,
+            'side': side, 'margin': margin, 'relative': relative}
+
+
+def annotate_margins(checks) -> list:
+    """给每条 check 追加 ``margin`` 字段(返回新 dict, 不改入参)。
+
+    只改 ``criteria._check`` 是不够的: ``validate.py`` 的 ``_ok/_warn``、
+    ``phonon/checks.py`` 的 ``_check`` 是各自独立的构造器, 不走这里。所以余量
+    在**归约处**统一补, 覆盖所有 emitter。
+    """
+    out = []
+    for check in checks or []:
+        item = dict(check)
+        item['margin'] = criterion_margin(item.get('name'), item.get('value'))
+        out.append(item)
+    return out
+
+
+def nearest_flip(annotated_checks) -> dict | None:
+    """余量最小的那条判据 —— "最脆弱闸门"及翻面所需的相对变化。
+
+    按 ``|relative|`` 排序而不是按原单位 ``margin``: 不同判据的单位互不可比
+    (Å / eV / G/G0 / %), 相对变化才是同一把尺子。
+    """
+    best = None
+    for check in annotated_checks or []:
+        if check.get('applicable') is False or check.get('physics') is False:
+            continue
+        margin = check.get('margin') or {}
+        if margin.get('status') != 'computed':
+            continue
+        relative = margin.get('relative')
+        if not isinstance(relative, (int, float)):
+            continue
+        key = abs(float(relative))
+        if best is None or key < best[0]:
+            best = (key, check, margin)
+    if best is None:
+        return None
+    _, check, margin = best
+    return {'name': check.get('name'),
+            'passed': bool(check.get('passed')),
+            'margin': margin.get('margin'),
+            'relative': margin.get('relative'),
+            'unit': margin.get('unit'),
+            'side': margin.get('side'),
+            'detail': check.get('detail')}
+
+
+def margin_summary(annotated_checks) -> dict:
+    """各 ``status`` 的计数, 用于验收与报告脚注(不允许留空)。"""
+    counts = {status: 0 for status in MARGIN_STATUSES}
+    for check in annotated_checks or []:
+        status = (check.get('margin') or {}).get('status', 'no_band')
+        counts[status] = counts.get(status, 0) + 1
+    return counts
+
 
 def physics_verdict(checks, *, open_shell: bool = False) -> dict:
     """由 checks 归约出 physics_verdict —— 工程失败与物理不通过严格分离。
@@ -478,7 +628,12 @@ def physics_verdict(checks, *, open_shell: bool = False) -> dict:
                 'allowed_action': ALLOWED_ACTION['inconclusive'],
                 'failed_criteria': [], 'inconclusive_criteria': ['no_checks'],
                 'missing_evidence_criteria': [],
-                'not_applicable_criteria': [], 'unregistered_checks': []}
+                'not_applicable_criteria': [], 'unregistered_checks': [],
+                'nearest_flip': None,
+                'margin_summary': {status: 0 for status in MARGIN_STATUSES}}
+    # C4 (2026-12-09): 先把余量补到每条 check 上, 再照旧归约。余量不参与判定,
+    # 只回答"这条判据离翻面还有多远"。
+    checks = annotate_margins(checks)
     fam = {c['name']: c for c in CRITERIA}
     # 2026-11-20 复核 P1-2, 本地补丁 F-RECHECK-window
     evaluated_gates = [c.get('name') for c in checks or []
@@ -530,7 +685,9 @@ def physics_verdict(checks, *, open_shell: bool = False) -> dict:
             'failed_criteria': errs, 'inconclusive_criteria': warns,
             'missing_evidence_criteria': missing,
             'not_applicable_criteria': not_app,
-            'unregistered_checks': unknown}
+            'unregistered_checks': unknown,
+            'nearest_flip': nearest_flip(checks),
+            'margin_summary': margin_summary(checks)}
 
 
 # ---------------------------------------------------------------------------

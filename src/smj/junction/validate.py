@@ -13,7 +13,7 @@ import json
 import math
 from pathlib import Path
 
-from .criteria import AU_S_BOND_BAND
+from .criteria import AU_S_BOND_BAND, annotate_margins
 from .landauer import read_te_channels
 
 
@@ -293,6 +293,9 @@ def validate_junction_run(run_dir, task_card=None, results=None, system=None,
     # A(2026-10-24): applicable=False(判据不适用于该体系族)的 check 不作闸门, 不计入
     # errs/warns —— 否则 2CN 的 seebeck_sign 会把工程判定与科学判定一起拉垮。
     _appl = lambda c: c.get('applicable') is not False      # noqa: E731
+    # C4 (2026-12-09): 余量在归约前统一补到每条 check 上, 报告 0.1 节才能答
+    # "离翻面还有多远"。只加字段, 不参与下面的计数与判定。
+    checks = annotate_margins(checks)
     errs = sum(1 for c in checks if c['severity'] == 'error' and not c['passed'] and _appl(c))
     warns = sum(1 for c in checks if c['severity'] == 'warn' and not c['passed'] and _appl(c))
     # A3 严格分离: passed 为**工程**判定(不含物理判据); physics_verdict 为科学判定。

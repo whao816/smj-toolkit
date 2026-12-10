@@ -131,6 +131,9 @@ jobs:
           export PATH="$RUNNER_TEMP/venv/bin:$PATH"
           smj --version
           smj verify
+          # 蜕变关系（C7）：只读已有产物。CI 里没有 runs/ 数据集，三条关系
+          # 会全部 SKIP（不是通过），这条命令验的是 CLI 通路本身不炸。
+          smj verify --metamorphic
           mkdir -p "$RUNNER_TEMP/smoke"
           cd "$RUNNER_TEMP/smoke"
           printf '2\nsmoke molecule\nC 0 0 0\nH 1.09 0 0\n' > molecule.xyz

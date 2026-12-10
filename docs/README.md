@@ -2,6 +2,7 @@
 
 ## 当前参考
 
+- [可信度工程开发计划（2026-12-09）](credibility-devplan-2026-12-09.md) —— 准确/精确/灵敏三轴的术语落地：不确定度预算（Type A/B 分栏）、判据 `margin` 与保护带、蜕变关系 ratchet、基准表双列与置信度分级；五条工作线、里程碑（v0.5.0 / v0.6.0）与对近期计划的调整
 - [0.4.0 验证记录](validation-0.4.0.md) —— ΔSCF 在 gpu1 的真实探针（H₂O₂，作业 26978）与 5.4.2 的 Madelung 口径（Emadel 已进总能）、bpy flat 接触矩阵真实结果与 adatom 中止记录
 - [0.4.0 发布说明](release-0.4.0-notes.md) —— GitHub Release 正文：contacts/ΔSCF 亮点、Madelung 口径修正、实测验证与已知限制
 - [0.3.0 发布说明](release-0.3.0-notes.md) —— GitHub Release 正文：亮点、验证范围、升级注意（与 0.3.0rc1 代码相同）、已知限制、附件
