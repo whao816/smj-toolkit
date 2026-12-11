@@ -69,6 +69,19 @@ def _subparsers(parser: argparse.ArgumentParser):
     return None
 
 
+def _required(action: argparse.Action) -> bool:
+    """该参数在命令行上是否必须给出。
+
+    不直接读 ``action.required``：位置参数 ``nargs="*"`` 在 Python 3.10/3.11
+    被 argparse 标成 required=True（3.12 起才是 False），照抄会让生成的
+    docs/reference.md 随跑脚本的解释器版本漂移。按语义自己判：可选参数看
+    ``required``；位置参数只有 ``?``/``*`` 可以省略。
+    """
+    if action.option_strings:
+        return bool(action.required)
+    return action.nargs not in ("?", "*")
+
+
 def _option_rows(command: str, parser: argparse.ArgumentParser) -> list[tuple[str, str, str]]:
     rows: list[tuple[str, str, str]] = []
     for action in parser._actions:
@@ -78,7 +91,7 @@ def _option_rows(command: str, parser: argparse.ArgumentParser) -> list[tuple[st
             label = ", ".join("`%s`" % opt for opt in action.option_strings)
         else:
             label = "`%s`" % action.dest
-        if getattr(action, "required", False):
+        if _required(action):
             label += "（必填）"
         rows.append((command, label, action.help or ""))
     return rows or [(command, "—", "（无参数）")]

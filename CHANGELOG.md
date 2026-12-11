@@ -14,6 +14,11 @@
   上 `test_reference_md_matches_code` 一直红（1430 passed / 1 failed），所有
   pytest 矩阵作业被它拖红。改由生成器产出处同样文本后，注释信息保留、闸门恢复。
 
+- 顺手把「（必填）」的判定从 `argparse` 的 `required` 改成按 `nargs` 语义：位置
+  参数 `nargs="*"` 在 3.10/3.11 被标成 required=True、3.12 起才是 False，此前
+  两个版本区间生成的文档不同（`smj plot inputs` 一行）。现在 3.10–3.14 生成
+  同一份 `reference.md`。
+
 ### tip 贴装方向：open_face 成为默认（2026-12-10）
 
 - 新默认 `electrode.tip_direction: open_face`：逐锚把 tip 放在锚原子烷基取代基

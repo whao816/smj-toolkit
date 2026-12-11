@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import argparse
 import importlib.util
 from pathlib import Path
 
@@ -19,6 +20,18 @@ def _load_gen_docs():
     assert spec.loader is not None
     spec.loader.exec_module(module)
     return module
+
+
+def test_required_flag_is_not_version_dependent():
+    # 位置参数 nargs="*" 在 Python 3.10/3.11 会被 argparse 标成 required=True，
+    # 3.12 起才是 False；生成器必须按 nargs 语义判，否则文档随解释器版本漂移。
+    gen = _load_gen_docs()
+    star = argparse.Action(option_strings=[], dest="inputs", nargs="*")
+    star.required = True                     # 3.10/3.11 的 argparse 就是这样标的
+    assert gen._required(star) is False
+    assert gen._required(argparse.Action(option_strings=[], dest="stage")) is True
+    assert gen._required(argparse.Action(option_strings=["-o"], dest="out", required=True)) is True
+    assert gen._required(argparse.Action(option_strings=["-o"], dest="out")) is False
 
 
 def test_reference_md_matches_code():
