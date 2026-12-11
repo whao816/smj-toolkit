@@ -60,7 +60,7 @@
 | 左右表面分居分子两侧 | 防止几何镜像/坐标错误 | 【项目】`surface_side` | 已有（error） |
 | 锚定原子–电极距离在化学键范围 | 断裂的接触 = 隧穿结而非化学键结 | 【项目】`contacts`（0.7×共价半径和下限）、`anchor_aus`（2.40–2.49 Å） | 已有（error / warn） |
 | 吸附位点与 denticity 明确 | 同一分子 top/bridge/hollow、单齿/双齿接触电导可差数倍，且决定可重复性 | 【文献】[Kaneko 2016](https://doi.org/10.1021/jacs.5b11559)（吸附位点选择决定电导与可重复性）；[Li 2007](https://doi.org/10.1021/ja0762386) | **缺口：未显式记录/收敛吸附位点**【建议】 |
-| tip 形貌与电极层数 | 尖端原子配位、层数改变电极 DOS 与耦合；SMJ 的团簇模型更接近 STM 针尖–表面构型，不等同于机械断裂结的电极几何，跨实验比较需说明 | 【文献】[Strange 2008](https://doi.org/10.1063/1.2839275)（超胞尺寸与 k∥ 收敛）；【项目】README §9：Au60 与 20 Au/侧不可直接比较 | **缺口：无电极尺寸/层数收敛检查**；模型–实验构型差异未声明【建议】 |
+| tip 形貌与电极层数 | 尖端原子配位、层数改变电极 DOS 与耦合；SMJ 的团簇模型更接近 STM 针尖–表面构型，不等同于机械断裂结的电极几何，跨实验比较需说明 | 【文献】[Strange 2008](https://doi.org/10.1063/1.2839275)（超胞尺寸与 k∥ 收敛）；【项目】README §12：Au60 与 20 Au/侧不可直接比较 | **缺口：无电极尺寸/层数收敛检查**；模型–实验构型差异未声明【建议】 |
 | 结几何的拉伸/压缩自由度 | 实验是动态拉伸过程，理论取单一几何；需说明取的是哪种构型 | 【文献】[Yasini 2026](https://doi.org/10.1002/anie.202522129) | 未声明【建议】 |
 
 ### 2.3 电极模型与能级对齐
@@ -102,7 +102,7 @@
 |---|---|---|---|
 | Landauer 积分与常数正确 | 单位/常数错会让所有量整体偏移 | 【项目】k_B=8.6173324e-5 eV/K、h=4.135667662e-15 eV·s | 已有 |
 | S 的符号约定与机制一致 | HOMO 传导 S>0、LUMO 传导 S<0；符号错=机制判断错 | 【文献】[Widawsky 2012](https://arxiv.org/abs/1201.1837)：amine-Au（HOMO）S>0，pyridine-Au（LUMO）S<0；同时测 G 与 S | 已有（BDT 专属 `seebeck_sign`，error） |
-| ZT 的语义 | `ZT_electronic` 只是电子项；总 ZT 需 κ_ph，电子项是上限 | 【项目】README §9 已声明；【文献】[Klöckner & Pauly 2019](https://arxiv.org/abs/1910.02443)（热导的接触/取向/构型变异性） | 已声明；**`k_e_zt_order` 未实现** |
+| ZT 的语义 | `ZT_electronic` 只是电子项；总 ZT 需 κ_ph，电子项是上限 | 【项目】README §12 已声明；【文献】[Klöckner & Pauly 2019](https://arxiv.org/abs/1910.02443)（热导的接触/取向/构型变异性） | 已声明；**`k_e_zt_order` 未实现** |
 | 峰判据的物理定义与敏感性 | "E_F±1 eV 内有峰"依赖展宽/网格/定义；近共振可能是真实物理而非错误 | 【项目】`t_ef_resonance_attribution`（warn，按族归因 0.15–1.0 eV） | 有；**峰宽/来源与敏感性分析仍缺**【建议】 |
 | 量级带与趋势 | 单点落带不足以证明正确；同系物趋势更稳健 | 【建议】至少 2–3 个同系物/锚定基团的一致趋势 | **缺口**【建议】 |
 | 解析极限/边界 | T(E)≥0、T≤通道数、G<G0（单分子隧穿典型远小于 G0） | 通用；【项目】BDT 带 0.03–0.40 G0 | 部分（带检查隐含）【建议显式】 |
@@ -114,7 +114,7 @@
 | 输入/输出哈希与父阶段指纹 | 防止上游被静默替换；可定位偏差来源 | 【项目】`run_spec.json`、每阶段 `inputs_sha256/outputs_sha256/parent_fingerprint` | 已有 |
 | 协议哈希与漂移拒绝 | 相当于"计算预注册"：判据与参数在跑之前固定，防止事后调参 | 【项目】`protocol_sha256` 只覆盖会改物理结果的子集；漂移默认拒绝，`--force` 留档 | 已有（设计良好） |
 | 软件/版本/二进制哈希 | 跨机器复现的前提 | 【项目】SMJ/Python 版本、git commit/dirty、二进制 sha256 | 已有 |
-| 失败与超时的语义 | 超时不算失败，但也不能算通过 | 【项目】README §9 | 已有 |
+| 失败与超时的语义 | 超时不算失败，但也不能算通过 | 【项目】README §12 | 已有 |
 | 不确定度报告 | 单点值无法表达数值/模型误差 | 【建议】见 §3.3 | **缺口** |
 | 适用域声明 | 防止把"趋势正确"当成"定量预测" | 【文献】[Evers 2020](https://arxiv.org/abs/1906.10449)：理论预测趋势好、定量一致性差，需定义良好的 benchmark | 部分（判据族 fail-safe）【建议：显式字段】 |
 
@@ -210,7 +210,7 @@ passed（含义：域内证据齐全、无已知冲突；不等于实验正确�
 
 **P1（新增检查，可先 warn）**
 4. `basis_set_convergence`（physical, warn）：light→tight（或更高）重算 G；变化 >5% 记 `inconclusive` 并附差异。来源：[Strange 2008](https://doi.org/10.1063/1.2839275)。
-5. `electrode_size_convergence`（physical, warn）：37→61 atoms 或 +1 层；变化 >10% 记 `inconclusive`。来源同上 + 项目 README §9。
+5. `electrode_size_convergence`（physical, warn）：37→61 atoms 或 +1 层；变化 >10% 记 `inconclusive`。来源同上 + 项目 README §12。
 6. `window_sensitivity`（physical, warn）：±1.5/±2.0/±2.5 eV 窗口下 L0/L1/L2 变化 <1%。
 7. `level_alignment`（physical, info/warn）：报告 ε_HOMO/ε_LUMO（或透射峰位）相对 E_F 的位置；若 |E_res−E_F| < 0.3 eV 且结论依赖线性响应，标 warn。来源：[Gulyaev 2026](https://doi.org/10.1021/acs.nanolett.6c01462)、[Neaton 2006](https://doi.org/10.1103/physrevlett.97.216405)、[Tamblyn 2011](https://doi.org/10.1103/physrevb.84.201402)。
 8. `uncertainty_block`（info）：数值/模型误差分列，输出合成区间。

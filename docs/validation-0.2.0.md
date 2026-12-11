@@ -94,7 +94,7 @@ smj analyze -c runs/bdt/smj.yaml        # 独立解析器交叉校验 + T(E) 图
 ```
 
 `aims_tip_relax` 首次中止时，按 §5.1 的方式重启后再 `smj stage aims_tip_relax --collect`。
-run 目录布局见 README §6；`state.json` 是唯一状态源。
+run 目录布局见 README §8；`state.json` 是唯一状态源。
 
 ## 7. 版本验证矩阵（0.2.0）
 

@@ -82,33 +82,13 @@ tip/SCF 同一软件栈）；`gaussian` 保留旧口径（B3LYP/6-31G(d)，需 G
 
 ## 2. 已验证体系
 
-### 2.1 电子链（0.2.0，FHI-aims + aitranss，Slurm 集群）
+- **0.2.0 电子链（FHI-aims + aitranss）**：BDT / AZ / 2CN 三套真实体系全链通过，工程判定均
+  passed、E_F 峰已归因（BDT −0.34 eV、AZ −0.18 eV、2CN +0.24 eV）。
+- **0.3.0 SIESTA/TranSIESTA 零偏压**：bpy / ppd 工程通过，物理仍 `inconclusive`；横向 k
+  收敛只在 ppd 成立（bpy 3×3→5×5 仍 +22.9%）。
 
-三套真实体系跑通全链，数值与耗时见 [`docs/validation-0.2.0.md`](docs/validation-0.2.0.md)：
-
-| 体系 | 锚定化学 | 结原子数 | 每侧 Au | G/G0 (L0) | 物理判定 |
-|---|---|---|---|---|---|
-| 1,4-benzenedithiol (BDT) | 硫醇盐 | 86 | 37 | 0.279 | passed（HOMO 峰 −0.34 eV 已归因） |
-| azulene-2,6-dithiol (AZ) | 硫醇盐 | 92 | 37 | 0.381 | passed（HOMO 峰 −0.18 eV 已归因） |
-| 2CN-656-4-thiomethylphenyl | 硫醚 | 128 | 37 | 0.00132 | passed（LUMO 峰 +0.24 eV 自洽归因） |
-
-三套的工程判定均通过（SCF 收敛、TE 数据完整、阶段哈希闭环、连接核对有效）。2026-11-15 起，
-E_F±1.0 eV 内的透射峰不再直接判 `inconclusive`，而是按族预期通道归因
-（`t_ef_resonance_attribution`）；BDT 族判据只对标定族生效，AZ/2CN 不做该族比对。
-
-### 2.2 SIESTA/TranSIESTA 零偏压路线（0.3.0，2026-11-27/28，gpu1）
-
-同样平坦 Au(111) 接触下贯通六阶段，工程判定都通过，物理判定仍是 `inconclusive`；横向 k
-收敛只在 ppd 上成立，详见 [`docs/validation-0.3.0.md`](docs/validation-0.3.0.md)：
-
-| 体系 | 锚定 | 横向 k（G/G0） | 判定 |
-|---|---|---|---|
-| bipyridine (bpy) | N / N | 3×3 1.814e-3 → 5×5 2.229e-3 → 7×7* 2.355e-3 | 工程 passed；数值 **failed**（+22.9%/+5.6%）；物理 inconclusive |
-| p-phenylenediamine (ppd) | N / N | 3×3 0.4440 → 5×5 0.4408 | 工程 passed；数值 passed（−0.73%）；物理 inconclusive |
-
-`*` 7×7 复用 5×5 的器件 SCF、只跑 TBtrans。5×5 的 Mulliken 屏蔽通过（最外两层 |Δq|<10⁻³ e）。
-SIESTA 侧 FDF 未启用色散，接触几何不能与 AIMS 的 TS-vdW 口径直接互比；bpy 的 3×3/5×5
-只能视为未收敛。
+完整数值表（含锚定化学、原子数、各档 k 值）见 [已验证体系一览](docs/verified-systems.md)，
+逐版本记录见 [validation-0.2.0](docs/validation-0.2.0.md) / [validation-0.3.0](docs/validation-0.3.0.md)。
 
 ## 3. 安装与自检
 
@@ -308,13 +288,12 @@ cluster:
 
 ### 6.1 GRES 与节点独占（全项目通用）
 
-**纯 CPU 作业也必须显式写 `--gres=gpu:0`。** 这不是偏好，是 Slurm 的行为：节点声明了 GRES
-而分区没设默认值时，Slurm 默认**把节点全部 GRES 给该作业**——8 核的作业占住 4 张卡，同节点
-第二个作业一律 `PENDING(Resources)`（即使 `CPUAlloc=8/CPUTot=64`、内存空着）。判断方法：
-`sbatch --test-only` 给出的预计开始时间正好等于正在跑那个作业的时限终点。`--gres=none`
-**无效**；`--gres=gpu:0` 才是「不要卡」。实测（2026-11-24，gpu1，64 核 / 4×RTX 4090）：不写
-GRES 时 12 h 的作业把后续 24 个数组任务全堵到时限之后；加 `--gres=gpu:0` 后 8 个数组任务 +
-2 个弛豫作业同时跑满 64 核。
+**纯 CPU 作业也必须显式写 `--gres=gpu:0`。** Slurm 在节点声明了 GRES、分区未设默认值时会把
+节点全部 GRES 给该作业：8 核作业占住 4 张卡，同节点第二个作业一律 `PENDING(Resources)`
+（`CPUAlloc=8/CPUTot=64`、内存空着也一样）——`sbatch --test-only` 的预计开始时间正好等于
+正在跑作业的时限终点即可坐实。`--gres=none` **无效**。实测（2026-11-24，gpu1，64 核 /
+4×RTX 4090）：不写 GRES 时 12 h 作业把后续 24 个数组任务全堵到时限之后；加 `--gres=gpu:0`
+后 8 个数组任务 + 2 个弛豫作业跑满 64 核。
 
 规则实现在 `src/smj/slurm.py`（叶子模块，全项目共用）：
 
@@ -339,36 +318,8 @@ GRES 时 12 h 的作业把后续 24 个数组任务全堵到时限之后；加 `
 `local` 需要 `bash`（Windows 上装 Git-Bash/WSL 并加入 PATH）；没有 bash 时
 `LocalTransport` 会明确报错并建议改用 `dry-run`。
 
-不想连集群也想演练远端链路时，用 `smj.testing.FakeTransport`（内存实现
-`run/put/get/mkdirs`，记录每条命令；`simulate_done(remote_dir, rc)` 可造哨兵）：
-
-```python
-from smj.config import load_config
-from smj.runner import StageRunner
-from smj.testing import FakeTransport
-from smj.transport import CommandResult
-
-transport = FakeTransport()
-
-def on_run(command, cwd, timeout):
-    if "sbatch" in command:
-        return CommandResult(0, "Submitted batch job 4242")
-    return None
-
-config = load_config("smj.yaml")
-config.run.mode = "slurm-ssh"        # 演练远端链路需 slurm-ssh（local 不演练上传/sbatch）
-config.cluster.host = "fake-cluster"
-config.cluster.remote_root = "~/smj-runs"
-config.cluster.partition = "main"
-runner = StageRunner(config, transport=transport, dry_run=False)
-runner.prepare("molecule_opt")
-sub = runner.submit("molecule_opt")  # 只走内存：清理 → 上传 → 记录 job_id=4242
-print(sub["job_id"], sub["cleaned"], len(sub["uploaded"]))
-```
-
-`--wait` 的轮询探针是一条 shell 命令，FakeTransport 需要按 `@@SENT/@@QRC/@@ID` 协议模拟
-输出（可参考 `tests/test_state_machine.py` 的 `_SbatchTransport`）；只验证提交/清理逻辑时
-到 `submit` 为止即可。FakeTransport 不模拟排队与真实程序行为。
+不想连集群也想演练远端链路时，用 `smj.testing.FakeTransport`（内存传输层，可记录命令、造
+哨兵）；提交/清理演练与 `@@SENT/@@QRC/@@ID` 探针协议见 [测试与离线演练](docs/testing.md)。
 
 ## 8. run 目录布局
 
@@ -426,86 +377,35 @@ print(sub["job_id"], sub["cleaned"], len(sub["uploaded"]))
 
 ### 9.1 判定与连接核对
 
-- `smj report` 默认算物理判据并写进 `manifest.verdict`；缺 `TE.dat` 时登记 `te_present`
-  （engineering/error）且结论是 `inconclusive`（**证据缺失 ≠ 通过，也不等于否证 H0**）。
-- **默认自动**：`review.auto_connection_check: true` 时 `electrode_build` 收集完成即由管线
-  自动跑表面审计并登记（`who="auto"`）；审计不通过时**拒绝登记**，`smj review` 仍 `blocked`。
-- **闸门**：`review.connection_check: true`（默认）→ 没有有效记录（缺文件或指纹与当前
-  `geometry.in` 不一致）时 `smj review` 直接 `blocked`；人工复看后 `smj review --approve
-  --who <名字>` 覆盖（图在 `connection_check_viz.png`，审计在 `connection_check_audit.json`）。
-  想恢复「必须人工签」：设 `auto_connection_check: false`。
-- **临时开关**：`--no-connection-check` / `--connection-check` 只作用于当次调用，不写回
-  配置、不进协议哈希。旧名（`require_a2` / `a2_deviation` / `surface_check*` 等）仍被接受，
-  加载时提示改名；旧文件名仍可读。
-- **复核门**：`run_spec.json` 记录协议指纹；协议漂移默认拒绝，确认重绑才 `--force`（旧快照
-  存 `run_spec.previous.json`）。两个例外不改物理参数：只差 `molecule.family` 记
-  `provenance_family_relabel`；只差协议 schema 形状记 `provenance_schema_evolved` warning。
-  分子几何内容按 `run_spec.json` 的 `molecule.sha256` 比对，坐标一改即 `provenance_drift`。
+- `smj report` 默认算物理判据、写 `manifest.verdict`：缺 `TE.dat` 时登记 `te_present`
+  （engineering/error）且结论 `inconclusive`（**证据缺失 ≠ 通过，也不等于否证 H0**）。
+- 连接核对默认自动（`auto_connection_check: true`，审计不通过则拒绝登记、`smj review` 保持
+  `blocked`），人工可 `smj review --approve --who <名字>` 覆盖；`--no-connection-check` /
+  `--connection-check` 只作用于当次调用。
+- 复核门、`run_spec` 协议漂移的例外与旧名兼容见 [报告、判定与溯源](docs/report-and-provenance.md)。
 
 ### 9.2 运行溯源与收敛扫描
 
-- 第一次 `prepare` 在 run 根写 `run_spec.json`：完整解析配置、分子与电极库 sha256、
-  `protocol_sha256`（只覆盖会改变物理结果的子集）、SMJ/Python 版本、git commit/dirty、
-  软件路径与本地可读二进制的 sha256。
-- `state.json` 每阶段记录 `inputs_sha256` / `outputs_sha256` / `parent_stage` /
-  `parent_fingerprint`；`aims_scf`、`aitranss_te` 在 `prepare` 时校验上游 `geometry.in` 与
-  电极 metadata 的 `surface_fingerprint`，不一致直接 `StageBlocked`。
-- `manifest.json` 带 `run_spec` 与 `provenance`；旧 run 无 `run_spec.json` 时可用当前配置
-  重建，但标记 `reconstructed: true` 并告警。
-- **收敛扫描**（`scripts/scan_convergence.py`）把「改一个参数重跑一遍」变成可复现矩阵，
-  默认只写计划：
-
-  ```bash
-  python scripts/scan_convergence.py plan smj.yaml \
-      --axis electrode.nlayers=3,4,5 --out scan/
-  python scripts/scan_convergence.py run scan/scan.json --yes   # 必须 --yes
-  python scripts/scan_convergence.py compare scan/scan.json --tolerance 0.05
-  ```
-
-  轴键先按 `smj.config` 校验；`compare` 读各变体 `junction_analyze/results.json`，沿轴比较
-  相邻两档的 S / log10 G / ZT / k_e，多轴时只配对「其余轴相同」的行；缺结果记 `incomplete`，
-  **不把缺结果当 0**。展宽 σ 属分析侧参数，不在扫描矩阵里。
+- 第一次 `prepare` 写 `run_spec.json`（完整配置、分子/电极库 sha256、`protocol_sha256`、版本与
+  git commit）；`state.json` 每阶段记输入/输出哈希与父阶段指纹，`aims_scf`/`aitranss_te` 在
+  prepare 时校验上游 `geometry.in` 与 `surface_fingerprint`。
+- 收敛扫描：`scripts/scan_convergence.py plan|run|compare` 把「改一个参数重跑」变成可复现
+  矩阵，`compare` 沿轴比较相邻两档的 S / log10 G / ZT / k_e，缺结果记 `incomplete`（不补 0）。
+- 快照重建、扫描命令与展宽 σ 的取舍见[报告、判定与溯源](docs/report-and-provenance.md)。
 
 ### 9.3 接触构型矩阵（`smj contacts`，SIESTA-only）
 
-```bash
-smj contacts plan -c smj.yaml --motif flat,adatom --height 2.35,2.5 -o scan/
-python scripts/scan_convergence.py run scan/scan.json --yes
-smj contacts compare scan/scan.json --out contacts.md
-```
+`smj contacts plan|compare` 把 flat/adatom × 高度 × 位点排成矩阵，复用 `scan_convergence.py`
+跑批；`compare` 同时读意图几何与实测 `contacts.json`，位点迁移/协议不一致的行显式标注。
+它只摆证据、不给「最优接触」结论、不改 verdict；命令面、位点约束与 compare 口径见
+[0.4.0 接触与 ΔSCF 计划](docs/contacts-dscf-devplan-2026-11-29.md)。
 
-- `--site` 只对 `flat` 有效（top/bridge/fcc/hcp），`trimer`/`pyramid` 位点由几何固定；
-  `--side both`（默认）把右电极接触整段镜像自左电极。
-- `trimer`/`pyramid` 要求电极 `in_plane` 的 `min(nx,ny) >= 2`，plan 阶段就报错；
-  `--max-variants`（默认 32）防止误输入展开成几十条完整链。
-- `compare` 同时读 `siesta_junction_relax/geometry.json`（意图）与 `contacts.json` /
-  `results.json["contacts"]`（实测）；位点迁移与协议不一致的行显式标注、不参与分组统计。
-- 它**不给「最优接触」结论、不改 physics verdict**，只把证据摆齐。
+### 9.4 ΔSCF IP/EA（可选阶段 `molecule_dscf`，SIESTA-only）
 
-### 9.4 ΔSCF 电离势 / 电子亲和（可选阶段 `molecule_dscf`，SIESTA-only）
-
-默认关闭。打开后电子链在 `molecule_opt` 之后多一个阶段，用同一几何、同一立方超胞、同一基组/
-网格/XCF 做中性、阳离子、阴离子三个单点：
-
-```yaml
-siesta:
-  dscf:
-    enabled: true            # 默认 false：链路与 0.3.0 一致
-    cation_multiplicity: 2   # 中性 multiplicity == 1 时可省略
-    anion_multiplicity: 2
-```
-
-- `IP = E(cat) − E(neu)`、`EA = E(neu) − E(an)`、`U = IP − EA`，写进
-  `molecule_dscf/dscf.json`（`smj.siesta-dscf.v2`）。
-- 中性开壳层必须显式给两个离子多重度，工具不猜初态；电子数与多重度矛盾、非零电荷直接报错。
-- 硬验收：三份日志都收敛、总能解析成功、`.XV` 与 `opt.xyz` 几何在晶格最小像下一致、带电态
-  日志含立方胞 Madelung 修正标记。
-- SIESTA 把带电立方胞的 Makov–Payne 领头项 `Emadel` **加进总能**（5.4.2：`Emad =
-  q²·α/(2L)`，立方胞 α=5.6745947），`ip/ea/u` 直接由日志总能相减；`ip_uncorrected/...` 是
-  「总能 − Emadel」的诊断口径，来源记在 `states.*.madelung_source`。
-- EA 对弥散函数敏感：DZP 类基组常给出 `EA < 0`（阴离子不束缚），会写进 `warnings`。
-- 这是**气相垂直**量，不是器件里的充电能；`smj report` 单列一节，**不改变**
-  `physics_verdict`。`smj stage molecule_dscf --run` 可单独跑。
+默认关闭；打开后电子链在 `molecule_opt` 后多一阶段，用同一几何/超胞/基组算中性、阳、阴三个
+单点，产出 `molecule_dscf/dscf.json`（`IP/EA/U`，`smj.siesta-dscf.v2`；SIESTA 5.4.2 的
+Makov–Payne `Emadel` 已含在总能里）。这是**气相垂直**量、不改变 `physics_verdict`；配置、
+硬验收与 EA 弥散敏感性说明见[同一计划](docs/contacts-dscf-devplan-2026-11-29.md)。
 
 ## 10. 声子热导
 
@@ -560,46 +460,19 @@ nap-sh 实测（2026-11）：90 原子（Au 72 + 分子 18）、器件区 54、*
    `G_ph` 由 10.9 升到 13.7（+25%）。协议值冻结在 0.05 meV / 0.05 meV 步长（D15），与文献
    横比必须同 η，或显式声明为「η→0 外推值」（外推约 13.8 pW/K）。
 
-### 10.1 扫参、跨 run 比较与审计
+### 10.1 扫参、比较与审计
 
-- **扫参**：`smj thermal --sensitivity -c smj.yaml` 复用已有 `force_constants.npy` 扫描
-  η×步长，写 `sensitivity.json`，并给 η→0 外推（只用生产步长下最小的两个 η 做渐近线性
-  外推——`G(η)` 是饱和的，全局拟合会被低端陡坡拖出比最小 η 还小的值）。生产配置
-  η=0.05/步长 0.05 时 G_ph≈13.72，步长引起的相对变化最大 2.46%（梯形积分底噪）。
-- **跨 run 比较**：`smj thermal-compare runs/` 先比协议再比数（温度、η、实际能量步长、
-  `band_top_meV`、`lead_fc_sha256`、右电极坐标变换），任一不一致在表前点名；`--strict`
-  遇到协议不一致直接返回非零。跨协议的 `G_ph` 互比等于换方法（D15）。
-- **数组作业掉点**：`smj thermal --stage thermal_fc --retry missing`（或 `--retry 17,203`）
-  复用已 prepare 脚本、只换 `--array=` 槽位；`fc_summary.json` 里若 SCF 未收敛会直接报错。
-- **环境与收敛**：`thermal_analyze` 另写 `environment.json`（版本、numpy、aims 二进制
-  sha256、species 摘要、lead FC sha256；`identity()` 不含路径）与 `thermal.json.convergence`
-  （力常数截断/铅层数/器件区三条轴）。`thermal-compare` 单列「环境不一致」与「协议不一致」。
-- **历史审计**（`cb65abf` 版本，仅描述该旧版本）：截断 4/5/6/7/8/10/12 Å → 14.36/15.29/
-  15.48/15.48/15.93/15.93/15.93 pW/K（散布 9.8%）；6 层周期胞是 A–B–C–A–B–C 堆垛，参考层
-  1 不能由层 0 平移拼出（「两层主层 11.12 / 三层 11.38」已撤回）。旧非对称矩阵交换左右电极
-  后 300 K 热导 15.107394 → 16.106344；改用互易矩阵与相邻主层后两种方向均为
-  **15.194481 pW/K**（ASR 残差：完整器件行 2.15×10⁻¹³，实际输运分区 0.182 eV/Å²，相对
-  0.00277，门限 0.001）。另有 2 个虚频模低于 −10 cm⁻¹，本例复核为 `inconclusive`。
-  A/B 两套位移结果可用 `python scripts/gen_au_lead_fc.py --assemble runs/lead-fc
-  runs/lead-fc-layer1 --out lead-ab` 生成独立资产；原始审计见
-  [lead-mapping-audit](docs/lead-mapping-audit-2026-11-25.md)。
+`smj thermal --sensitivity`（η×步长扫描 + η→0 外推）、`smj thermal-compare`（先比协议再比数）、
+`--retry missing`（数组作业补槽）、`environment.json` 与 `thermal.json.convergence` 三条轴，
+以及旧版本（cb65abf）15.19 pW/K 审计的完整记录、ASR/虚频门限，见
+[热导运维与审计](docs/thermal-ops.md)。
 
 ## 11. 与上游 AgenticDFT 的关系
 
-- **本仓自维护内核**：`src/smj/junction/`（含模板）自 0.2.2 起由本仓直接维护，源自
-  `agenticdft/agenticdft/tools/junction/`，来源与本地变更史记在
-  `src/smj/junction/PROVENANCE.json`，**不再与上游逐字节同步**：`scripts/sync_core.py`
-  已退役，不要再用它覆盖内核文件。
-- **唯一的一致性契约是结果**：`demo/demo-reference.json` 记录 4 份示例谱的 G/G0、S、κe、
-  ZT 与峰位；`gen_demo_reference.py --check` 与 `tests/test_demo_regression.py` 守住数值。
-  与主仓对同一 TE.dat 的结果分叉时用 `python scripts/crosscheck_agenticdft.py <TE.dat>`
-  对账（可选、不进 CI）。
-- **台账**：`PROVENANCE.json` 的 `files` 是内核文件 sha256（改过内核必须重跑
-  `python scripts/gen_junction_provenance.py`，否则 `smj verify`/CI 报哈希过期）；
-  `local_patches` 记录历史本地变更（id / commit / files / what / why / tests）；`repo_commit`
-  是生成时所在提交，**不参与**校验。
-- 主仓的 VASP 运行根（`agenticdft/work/`）与本包无关；本包 run 产物落在
-  `run.dir/run.name/`（默认 `./<name>/`），不写主仓 `results.db`。
+本包是 AgenticDFT 主仓 SMJ 链的独立打包：junction 内核（`src/smj/junction/`）自 0.2.2 起由
+**本仓维护**，与上游的契约从「代码同源」改为「结果同源」——`PROVENANCE.json` 记台账、
+`demo-reference.json` 守数值、`crosscheck_agenticdft.py` 对账；`scripts/sync_core.py` 已退役，
+不要再覆盖内核文件。维护命令与台账语义见[与上游的关系](docs/upstream-relationship.md)。
 
 ## 12. 已知限制
 
@@ -628,26 +501,19 @@ nap-sh 实测（2026-11）：90 原子（Au 72 + 分子 18）、器件区 54、*
   只对 S 锚自动去质子，其它锚保留 H。非 S 锚只报告锚–金属接触距离，不套任何键长带。
   默认 `anchor_au_s_target: null`、`pin_contact: false`：只用 `au_tip_distance` 放初始
   几何，最终键长/角度由 `aims_tip_relax` 全原子弛豫决定；不要把 2.40 Å 当作目标键长。
-- **开壳层结（自由基）已接线，但口径有限**：`multiplicity > 1` 会一路带到
-  `aims_tip_relax`/`aims_scf`（`spin collinear` + `fixed_spin_moment = M−1` + 逐原子
-  `initial_moment`；不指定时退回 `default_initial_moment 0.1`；`fixed_spin_moment: false`
-  释放约束做对照；非零 `charge` 均分成 per-atom `initial_charge`）。SCF 产
-  `alpha.aims`/`beta.aims`，`aitranss_te` 用 `$uhfmo_alpha`/`$uhfmo_beta` 读双通道；
-  `junction_analyze` 在 `results.json` 给 `spin` 块。**但**总 G/S/k_e/ZT 仍按
-  `(Tα+Tβ)/2` 双通道均值口径，且未考虑自旋轨道耦合、非共线磁构型、SOMO 与电极的强关联
-  近藤效应——不要把平均透射当自旋分辨结论。`molecule.charge` 是整个模型的电荷；
-  `fixed_spin_moment` 固定的是整个结。展示层：`smj report` 在有 `spin` 时输出 §4.1 自旋
-  通道小节；`smj review` 对 `multiplicity>1` 记 `open_shell_uncalibrated` 并给 `spin` 块；
-  `smj spin` 只读汇总上述量。逐条对照与缺口清单见
-  [自由基单分子结：实现对照与开发规划](docs/自由基单分子结-实现对照与开发规划.md)。
-- **自旋证据**（默认关闭）：`transport.extra_outputs: [hirshfeld, spin_density]` 让
-  `aims_scf` 写出 Hirshfeld 与自旋密度 cube，collect 核验产出；`aims.out` 的逐原子
-  Hirshfeld 自旋矩解析到 `spin_partition.json`，`smj report` §4.1 给「分子 / 接触区 / 电极」
-  份额——总磁矩守恒不能说明自由基还在分子上（`runs/ttf-cation` 总矩 1.0000 μB 里分子只占
-  0.0056，`smj review` 记 `spin_localized_off_molecule`）。破缺对称单重态用
-  `multiplicity: 1` + `broken_symmetry: true` + 反号初矩；FHI-aims 单行列式 BS 近似不给
-  ⟨S²⟩，第一手证据是 Hirshfeld 局部自旋矩。该关键字组合在 FHI-aims 221103 上尚未实测，
-  首次使用请在小系统确认。
+- **开壳层结（自由基）已接线，但口径有限**：`multiplicity > 1` 一路带到 tip/SCF（`spin
+  collinear` + `fixed_spin_moment = M−1` + 逐原子初矩；`fixed_spin_moment: false` 释放约束；
+  非零 `charge` 均分到原子）；SCF 产 α/β 双通道，`aitranss_te` 双通道读取。**但**总
+  G/S/k_e/ZT 仍是 `(Tα+Tβ)/2` 均值，未含 SOC、非共线磁构型与近藤效应；`molecule.charge`
+  与 `fixed_spin_moment` 都是整结口径。展示层：report §4.1 自旋通道、review 的
+  `open_shell_uncalibrated`、`smj spin`。细节与缺口清单见
+  [自由基单分子结](docs/自由基单分子结-实现对照与开发规划.md)。
+- **自旋证据**（默认关闭）：`transport.extra_outputs: [hirshfeld, spin_density]` 出 Hirshfeld/
+  自旋密度 cube，`spin_partition.json` 给分子/接触区/电极份额——总磁矩不能说明自由基还在分子
+  上（`ttf-cation` 总矩 1.0000 μB 中分子仅 0.0056，review 记 `spin_localized_off_molecule`）。
+  破缺对称单重态用 `multiplicity: 1` + `broken_symmetry: true` + 反号初矩；FHI-aims 单行列式
+  BS 近似不给 ⟨S²⟩，第一手证据是 Hirshfeld 局部自旋矩；该组合在 221103 上未实测，首次请
+  小系统确认。
 - **超时不是失败**：`--wait` 超时后状态留在 `waiting`，作业可能仍在跑；稍后重跑
   `smj stage <stage> --wait` 即可。
 - **资源估算是申请下限**：132 原子锚点外推，体系明显偏离时应按实测回填，不要当保证值。
@@ -664,6 +530,8 @@ nap-sh 实测（2026-11）：90 原子（Au 72 + 分子 18）、器件区 54、*
 | `failed` 且 exit_code 非 0 | 看 `<stage>/slurm-*.out`、`aims.out`/`mol.log` 尾部 |
 | 报告没更新 | `smj report --force`（默认跳过已存在文件） |
 | 独立复核与管线不一致 | `smj analyze` 的 `independent_check` 结果，先查单位/口径 |
+
+逐层排查顺序（state 对账 → preflight → 集群日志 → 报告/判定）见[故障排查](docs/troubleshooting.md)。
 
 ## 14. 许可证
 

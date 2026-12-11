@@ -6,6 +6,12 @@
 - [0.4.3 验证记录](validation-0.4.3.md) —— 发布前置核对（版本/生成物/构建/测试/CI）、功能级证据与未验证边界；本版未新跑集群计算
 - [0.4.3 发布说明](release-0.4.3-notes.md) —— GitHub Release 正文：接触放置默认、电极侧检查、可信度层、升级注意与已知限制
 - [0.4.2 历史 Release 说明（2026-12-11 补建）](release-0.4.2-notes.md) —— tag v0.4.2 指向的 8394146 是不完整快照（plot_te_compare 缺失、PROVENANCE 不一致、CI 红），只作历史锚点、无附件
+- [已验证体系（0.2.0 电子链 / 0.3.0 SIESTA）](verified-systems.md) —— README §2 的数值表与边界：AIMS 三体系与 bpy/ppd 的 k 收敛、物理 inconclusive
+- [声子热导运维手册](thermal-ops.md) —— README §10.1：η×步长扫参与外推、跨 run 比较、数组补跑、环境/收敛记录、历史审计账
+- [测试与离线演练](testing.md) —— FakeTransport 演练、`@@SENT/@@QRC/@@ID` 探针协议、local 模式与测试/CI 约定
+- [报告、判定与溯源](report-and-provenance.md) —— README §9 细节：判定语义、连接核对闸门、run_spec 溯源、收敛扫描
+- [与上游 AgenticDFT 的关系](upstream-relationship.md) —— 内核自维护、结果同源契约、PROVENANCE 台账与维护命令
+- [故障排查](troubleshooting.md) —— 症状表与「state 对账 → preflight → 集群日志 → 报告/判定」排查顺序
 - [可信度工程开发计划（2026-12-09）](credibility-devplan-2026-12-09.md) —— 准确/精确/灵敏三轴的术语落地：不确定度预算（Type A/B 分栏）、判据 `margin` 与保护带、蜕变关系 ratchet、基准表双列与置信度分级；五条工作线、里程碑（v0.5.0 / v0.6.0）与对近期计划的调整
 - [0.4.0 验证记录](validation-0.4.0.md) —— ΔSCF 在 gpu1 的真实探针（H₂O₂，作业 26978）与 5.4.2 的 Madelung 口径（Emadel 已进总能）、bpy flat 接触矩阵真实结果与 adatom 中止记录
 - [0.4.0 发布说明](release-0.4.0-notes.md) —— GitHub Release 正文：contacts/ΔSCF 亮点、Madelung 口径修正、实测验证与已知限制
