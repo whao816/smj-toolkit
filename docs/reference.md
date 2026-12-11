@@ -299,7 +299,7 @@
 | electrode.au_tip_distance | 2.35 |
 | electrode.anchor_au_s_target | null |
 | electrode.pin_contact | false |
-| electrode.tip_direction | axis |
+| electrode.tip_direction | open_face（可选 axis / lone_pair / sandwich） |
 | electrode.strip_thiol_h | null |
 | electrode.vdw | true |
 | electrode.nlayers | null |
@@ -373,6 +373,7 @@
 | review.connection_check_deviation | 0.15 |
 | review.auto_connection_check | true |
 | review.accept_deviation | null |
+| review.require_two_sides | false |
 | source | null |
 | warnings | [] |
 

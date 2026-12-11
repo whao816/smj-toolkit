@@ -88,13 +88,32 @@ def test_schema_shape_evolution_is_warning_not_drift(workdir):
     def mutate(spec):
         spec.pop("protocol_schema", None)                    # 老 run 没有这个键
         spec["config"]["molecule"]["xyz"] = "/old/path.xyz"  # 旧键名
-        spec["config"]["electrode"]["tip_direction"] = "axis"
+        # 0.2.x 时代的 protocol 里没有 tip_direction 这个键（老默认 axis 不落键）。
+        spec["config"]["electrode"].pop("tip_direction", None)
 
     _rewrite_spec(run_dir, mutate)
     codes = _codes(config, run_dir)
 
     assert "provenance_schema_evolved" in codes
     assert "provenance_drift" not in codes
+
+
+def test_explicit_axis_run_against_new_default_is_drift(workdir):
+    """2026-12-10 起默认 open_face：显式 axis 的旧 run 不能被当成纯 schema 演进。
+
+    按原口径复核旧 run 时，在 run 的 smj.yaml 里显式写 ``tip_direction: axis``
+    （axis 仍会从协议里剥离，此时只是 ``only_run`` 的 schema 演进告警）。
+    """
+    config, run_dir = _prepared_run(workdir)
+
+    def mutate(spec):
+        spec["config"]["electrode"]["tip_direction"] = "axis"
+
+    _rewrite_spec(run_dir, mutate)
+    codes = _codes(config, run_dir)
+
+    assert "provenance_drift" in codes
+    assert "provenance_schema_evolved" not in codes
 
 
 def test_changed_physics_parameter_is_still_drift(workdir):

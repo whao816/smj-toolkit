@@ -56,9 +56,9 @@ SMJ 是在一套执行框架上跑的**三条计算链**：电子输运 FHI-aims
 | 0 | 初始化 | `smj init` | — | 生成 smj.yaml | `mode=dry-run`（模板） | `smj.yaml` |
 | 1 | 预检 | `smj preflight` | — | 结构/物种/资源/集群/二进制 | 不触网 | 终端 / `--json` |
 | 2 | 分子优化 | `smj stage molecule_opt` | FHI-aims（或 G16） | 单分子平衡几何 | PBE/light，力 `1.e-2` eV/Å | `opt.xyz` |
-| 3 | 加 tip 弛豫 | `smj stage aims_tip_relax` | FHI-aims | 锚–金属接触几何 | `au_tip_distance 2.35 Å`、`pin_contact false`、`tip_direction axis` | `geometry.in.next_step` |
+| 3 | 加 tip 弛豫 | `smj stage aims_tip_relax` | FHI-aims | 锚–金属接触几何 | `au_tip_distance 2.35 Å`、`pin_contact false`、`tip_direction open_face` | `geometry.in.next_step` |
 | 4 | 建电极 | `smj stage electrode_build` | 纯 Python（本地） | tip → fcc(111) 团簇，冻结结几何 | `source library`（37 原子）/ `builtin`（35 或 60/侧） | `geometry.in` + `electrode_metadata.json` |
-| 4.5 | 结构复核 | `smj review` | — | 结构闸门 + 连接核对 + 溯源 | `connection_check true`、偏差 `0.15`、自动登记 | `review.json` |
+| 4.5 | 结构复核 | `smj review` | — | 结构闸门 + 连接核对 + 溯源；可选 `review.require_two_sides` 要求电极分居两侧 | `connection_check true`、偏差 `0.15`、自动登记、`require_two_sides false` | `review.json` |
 | 5 | 静态 SCF | `smj stage aims_scf` | FHI-aims | 冻结几何单点波函数 | `KS_method serial`，SCF 500 步 | 4 件：`aims.out`/`omat.aims`/`mos.aims`/`basis-indices.out` |
 | 6 | 透射谱 | `smj stage aitranss_te` | Aitranss | NEGF 自能 + T(E) | 窗口 E_F±2 eV/801 点；σ 0.05/0.10 Ha | `TE.dat`（+`te.out`） |
 | 7 | Landauer | `smj stage junction_analyze` | 纯 Python（本地） | G/G0、S、k_e、ZT_e | `temperature 300 K` | `results.json`（+`T_E.png/pdf`） |
@@ -125,7 +125,7 @@ B 链同一命令，阶段序自动切到 SIESTA 六阶段；C 链用 `smj therm
   - `thermal:` 段（C 链，需 `thermal.enabled: true`）。
   
   `siesta` 段校验严格：**未知字段直接 `ConfigError`**；写了 `siesta` 却不开 `backend: transiesta` 也报错；B 链不接受 `transport.ener/estep/eend`（必须用相对化学势的 `energy_window`）且 `energy_window_unit` 必须是 `eV`。
-- **写出的关键默认**：`run.dir "."`、`clean false`、`keep_going false`；`molecule.opt_engine aims`、`opt_functional pbe`、`opt_basis light`、`opt_force_threshold 1.e-2`；`electrode.source library`、`element Au`、`a_lattice null`、`au_tip_distance 2.35`、`pin_contact false`、`tip_direction axis`、`strip_thiol_h null`、`vdw true`、`nlayers null`；`transport.temperature 300.0`、`energy_window [-2.0, 0.005, 2.0] eV` 相对 E_F（801 点）；`review.connection_check true`、`connection_check_deviation 0.15`、`auto_connection_check true`。
+- **写出的关键默认**：`run.dir "."`、`clean false`、`keep_going false`；`molecule.opt_engine aims`、`opt_functional pbe`、`opt_basis light`、`opt_force_threshold 1.e-2`；`electrode.source library`、`element Au`、`a_lattice null`、`au_tip_distance 2.35`、`pin_contact false`、`tip_direction open_face`、`strip_thiol_h null`、`vdw true`、`nlayers null`；`transport.temperature 300.0`、`energy_window [-2.0, 0.005, 2.0] eV` 相对 E_F（801 点）；`review.connection_check true`、`connection_check_deviation 0.15`、`auto_connection_check true`。
 - **模板里注释掉、要删注释才生效**：`electrode.au_per_electrode`（仅 builtin 生效，library 模式忽略）、`transport.extra_outputs`（开壳层证据 `[hirshfeld, spin_density]`）。**模板里完全没有**：`cluster.time_limit`、`cluster.mem`（见 §3.5），以及整段 `siesta:` / `thermal:`（见 §2.B0 / §2.C0）。`occupation_width` / `charge_mix_param` / `n_max_pulay` / `molecule.family` / `molecule.broken_symmetry` 都在模板里直接给出（非注释）。
 
 > 💡 能量窗口径（2026-11-15 起）：`transport.energy_window` 默认 `(-2.0, 0.005, 2.0)` **eV 且相对费米能级**（`E − E_F ∈ [−2, +2] eV`，801 点）。`aitranss_te` 在 prepare 时从 `aims_scf/aims.out` 读 efermi，平移到 `tcontrol` 需要的 Ha 绝对 `$ener/$estep/$eend`；缺 efermi 直接 `StageBlocked`（不猜）。旧 Ha 绝对三元组仍可读，也可显式写 `energy_window_unit: Hartree`；`transport.ener/estep/eend` 恒为 Ha 绝对值覆盖。
@@ -220,7 +220,7 @@ B 链（`transport.backend: transiesta`）走 `_siesta_preflight`：先做同名
      - `true`＝ 强制每锚恰好 1 个 H（S–H 或 N–H），多/少于 1 个则 fail-closed，故意不猜（-NH2 可能有两种构型）；
      - `false`＝ 不去（S 以 –SH 吸附）。
      去质子化前把原始几何存成 `opt_neutral.xyz`。多 H 时每个锚按 dihedral 生成多个变体（2026-11-19 起）。
-  4. **tip 放置**：沿几何轴（`tip_direction: axis`，缺省）或孤对电子方向（`lone_pair`：`u = normalize(2·a − n1 − n2)`，要求锚点恰好 2 个 1.95 Å 内邻居）；`au_tip_distance = 2.35 Å`；`pin_contact: false`（接触区自由）；`anchor_au_s_target: null`（不重定位）；`vdw: true`（A a.u.）；`tip_element` 缺省取 `electrode.element`。
+  4. **tip 放置**：逐锚放在锚原子烷基取代基（S–CH3 的甲基碳）反面（`tip_direction: open_face`，缺省；判不出开口面时逐锚回退 axis），或沿几何轴（`axis`，旧默认），或沿孤对电子方向（`lone_pair`：`u = normalize(2·a − n1 − n2)`，要求锚点恰好 2 个 1.95 Å 内邻居），或显式把两枚 tip 分放到分子核心平面两侧（`sandwich`：left 沿 +n、right 沿 −n，用于两侧/垂直结的起始几何）；`au_tip_distance = 2.35 Å`；`pin_contact: false`（接触区自由）；`anchor_au_s_target: null`（不重定位）；`vdw: true`（A a.u.）；`tip_element` 缺省取 `electrode.element`。open_face 下 syn 构象两甲基同侧时两枚 tip 同侧、anti 构象异侧：同侧是构象的物理结果，collect 在 results 里记录 `contact_sides`/`same_face`，review 对同侧几何报 `contact_same_side` 告警（不改机械判据）。electrode_build 后 review 还按两个电极团簇质心相对分子质心的 z 位移（器件 cell 输运轴 z）复核器件方位：同号报 `electrode_same_side`（共面/侧接触器件），异号记 `electrode_two_sides`，判不出记 `electrode_sides_unclear`；同样只标不改机械判据。注意不能用两质心方向的夹角判方位：两个团簇横向错开（分子长轴沿 x）时夹角虚大，m0-syn 实测 79.4° 会把同侧误判成 unclear。
   5. **自旋初值**（`spin.py`）：`spin_state()` 只产出 `none`（闭壳）/ `collinear`（开壳，FHI-aims 的 `spin` 关键字不接受数字，也不支持 noncollinear）；`spin_control_lines()` 写 `spin` + `fixed_spin_moment` + `default_initial_moment`；`map_molecule_moments`/`write_initial_moments`/`write_initial_charges` 处理分子替换后的磁矩/电荷映射（带电体系用 per-atom `initial_charge` 均分，不用 `override_initial_charge_check`——1103 版不认该关键字）。
   6. 写 `geometry.in`（tip + 分子 + tip）、`control.in`、`sub_aims.sh`、`input_summary.json`，并在 `saved_structures` 里放一份 review 用 `tips.xyz`。
 - **collect 做什么**：
@@ -648,7 +648,7 @@ thermal:
 | `au_tip_distance` | `2.35` Å | 初始 Au–锚 距离 |
 | `anchor_au_s_target` | `null` | 非空则把锚–Au 拉到该值 |
 | `pin_contact` | `false` | 固定接触原子 |
-| `tip_direction` | `axis` | `axis` / `lone_pair` |
+| `tip_direction` | `open_face` | `open_face` / `axis` / `lone_pair` / `sandwich` |
 | `strip_thiol_h` | `null` | `null` 自动 / `true` 强制 / `false` 保留 |
 | `vdw` | `true` | A a.u. 的 vdW |
 | `nlayers` | `null`（库建议） | 电极层数 |
@@ -697,6 +697,7 @@ thermal:
 | `review.connection_check_deviation` | `0.15` | 索引偏差容差 |
 | `review.auto_connection_check` | `true` | 自动登记（不需人工签收） |
 | `review.accept_deviation` | `null`（= 取上面 0.15） | 签收时的偏差 |
+| `review.require_two_sides` | `false` | 开：复核要求电极团簇分居分子两侧（同侧/判不出 → error，review blocked） |
 
 ---
 

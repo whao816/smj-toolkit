@@ -189,11 +189,15 @@ class ElectrodeConfig:
     #: True = 把两个锚定原子和两个 tip 一起冻结（旧 W0-1 距离扫描口径；
     #: pinned 对照/敏感性专用，只有用户明确要求时才用）。默认 False = 全原子自由弛豫。
     pin_contact: bool = False
-    #: tip 放置方向：``axis``（默认）= 沿两锚原子连线外推（旧行为逐字节不变）；
+    #: tip 放置方向：``open_face``（默认）= 按每个锚自己的开口面外推：Au 放在
+    #: 锚原子取代基（甲基等）的反面，即分子核心平面法向里没有取代基的一侧；两个锚
+    #: 若在同侧构象（如 syn 构象的两个 SMe）就一起落在同侧，异侧构象则自然分两侧。
+    #: 判不出开口面（无烷基取代基/锚接近核心平面/分子非平面）时逐锚回退到 axis。
+    #: ``axis`` = 沿两锚原子连线外推（旧行为逐字节不变；轴方向相同时压甲基）；
     #: ``lone_pair`` = 沿锚原子的孤对方向外推（S 为例：C–S–C 角平分线的反向）。
-    #: 间位取代的 SMe 分子里 S···S 连线可能与 S–C(Me) 键几乎同向，沿 axis 放 tip
-    #: 会把金属压进甲基（Au–C(Me) ~1.2 Å），此时用 lone_pair 才是物理接触方向。
-    tip_direction: str = "axis"
+    #: ``sandwich`` = 沿分子核心平面法向的正/反两侧各放一个 tip（显式两侧/垂直结
+    #: 起始几何；两枚 tip 分居平面两侧，不依赖取代基是否偏出平面）。
+    tip_direction: str = "open_face"
     #: 去质子口径：None = 仅当锚定原子是 S 时自动移除 S–H（N/Se 等其它锚默认保留 H）；
     #: True = 强制移除锚定原子上的 H（每个锚原子恰好 1 个）；False = 完全保留。
     strip_thiol_h: bool | None = None
@@ -494,6 +498,7 @@ class ReviewConfig:
     connection_check_deviation: float = 0.15 # 表面索引偏差（1-交集/较大集）的门槛
     auto_connection_check: bool = True       # 默认自动登记连接核对（无需人工签署）
     accept_deviation: float | None = None # 显式人工豁免的放宽门槛
+    require_two_sides: bool = False          # 开：review 要求电极团簇分居分子两侧（2026-12-11）
 
     # -- 旧名兼容（先叫 A2，后叫「表面核对」） ------------------------------ #
     @property
@@ -635,7 +640,7 @@ _CLUSTER_KEYS = {
 _PATHS_KEYS = {"templates", "species_defaults", "species_dir"}
 _PROVENANCE_KEYS = {"max_hash_bytes"}
 _REVIEW_KEYS = {"connection_check", "connection_check_deviation", "auto_connection_check",
-                "accept_deviation",
+                "accept_deviation", "require_two_sides",
                 # 2026-11-15 更名前的旧键（仍接受，等价于 connection_check*）
                 "surface_check", "surface_check_deviation", "auto_surface_check",
                 # 更早的 A2 时代旧键
@@ -845,8 +850,8 @@ def _parse_electrode(data: Mapping[str, Any], warnings: list[str]) -> ElectrodeC
         au_tip_distance=_as_float(data.get("au_tip_distance", 2.35), "electrode.au_tip_distance"),
         anchor_au_s_target=target,
         pin_contact=_as_bool(data.get("pin_contact", False), "electrode.pin_contact"),
-        tip_direction=_as_choice(data.get("tip_direction", "axis"),
-                                 ("axis", "lone_pair"), "electrode.tip_direction"),
+        tip_direction=_as_choice(data.get("tip_direction", "open_face"),
+                                 ("open_face", "axis", "lone_pair", "sandwich"), "electrode.tip_direction"),
         strip_thiol_h=(None if data.get("strip_thiol_h") is None
                        else _as_bool(data.get("strip_thiol_h"), "electrode.strip_thiol_h")),
         vdw=_as_bool(data.get("vdw", True), "electrode.vdw"),
@@ -1167,11 +1172,13 @@ def _parse_review(data: Mapping[str, Any], warnings: list[str]) -> ReviewConfig:
         data.get("surface_check_deviation", data.get("a2_deviation", 0.15)),
     )
     auto = data.get("auto_connection_check", data.get("auto_surface_check", True))
+    require_two_sides = data.get("require_two_sides", False)
     return ReviewConfig(
         connection_check=_as_bool(check, "review.connection_check"),
         connection_check_deviation=_as_float(deviation, "review.connection_check_deviation"),
         auto_connection_check=_as_bool(auto, "review.auto_connection_check"),
         accept_deviation=_as_float(accept, "review.accept_deviation") if accept is not None else None,
+        require_two_sides=_as_bool(require_two_sides, "review.require_two_sides"),
     )
 
 
@@ -1296,8 +1303,8 @@ electrode:
   au_tip_distance: 2.35
   anchor_au_s_target: null  # null = 只按 au_tip_distance 放置，锚–金属距离由全原子弛豫决定
   pin_contact: false        # false = aims_tip_relax 全原子自由弛豫（推荐）；true 仅用于用户明确要求的 pinned 对照/距离扫描
-  tip_direction: axis       # axis = 沿两锚原子连线外推（默认）；lone_pair = 沿锚原子孤对外推
-                            # （S···S 连线与 S–C(Me) 近共线的间位取代 SMe 分子才需要）
+  tip_direction: open_face  # open_face = Au 放在锚原子烷基取代基（甲基等）的反面（默认；判不出时逐锚回退 axis）；sandwich = 两 tip 分居分子平面两侧
+                            # axis = 沿两锚原子连线外推（旧行为）；lone_pair = 沿锚原子孤对外推
   strip_thiol_h: null       # null = 仅当锚定原子为 S 时自动去质子（其它锚保留 H）；true = 强制去；false = 不去
   vdw: true
   relax: false              # false = 电极扩展后几何冻结，SCF/输运不再弛豫（推荐）
@@ -1347,6 +1354,7 @@ review:
   connection_check: true          # 连接核对（核对每侧三个表面原子与 tcontrol 是否一致）
   connection_check_deviation: 0.15
   auto_connection_check: true     # 默认自动登记（electrode_build 采集后自动审计并写记录）
+  require_two_sides: false        # 开：要求电极团簇分居分子两侧（同侧/判不出 → error，复核 blocked）
 """
 
 

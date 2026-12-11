@@ -4,7 +4,7 @@
 
 - 只对用户明确点名的分子、异构体、体系与 protocol 跑链。
 - **不要默认加跑 pinned 对照、敏感性扫描、替代锚定、团簇尺寸扫描、空结对照等“控制/对照”计算。**
-- 生产默认就是工具链默认：`pin_contact: false`、`tip_direction: axis`、`anchor_au_s_target: null`；不要为了“保险”切到 pinned 或 `lone_pair`。
+- 生产默认就是工具链默认：`pin_contact: false`、`tip_direction: open_face`、`anchor_au_s_target: null`；不要为了“保险”切到 pinned 或 `lone_pair`。
 - 如果结果异常、确实需要对照才能解释，先说明理由和代价，等用户明确同意再跑；不要静默加跑。
 - 最终回复先给用户要求的 production 结果；对照只能作为建议，不能把已经跑了的对照混进“默认结果”。
 

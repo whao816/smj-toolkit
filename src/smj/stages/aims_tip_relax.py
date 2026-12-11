@@ -9,9 +9,10 @@ tip 元素随 ``electrode.element``（Au/Ag/Cu/…）变化，默认 Au 时逐�
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
-from ..junction.geometry import read_xyz
+from ..junction.geometry import dot, norm, read_aims_geometry, read_xyz, sub, unit
 from ..junction.inputs import make_tip_relax_input, measure_au_s_bonds
 from ..errors import StageBlocked, StageError
 from ..provenance import aims_version_warning, parse_aims_versions, record_observed_software
@@ -45,7 +46,7 @@ class AimsTipRelaxStage(Stage):
         left, right = resolve_anchor_indices(
             xyz, electrode.left_anchor, electrode.right_anchor, stage=self.name)
         left_dir, right_dir = self._tip_directions(xyz, left, right,
-                                                   getattr(electrode, "tip_direction", "axis"))
+                                                   getattr(electrode, "tip_direction", "open_face"))
         natoms = self.count_xyz_atoms(xyz) + 2
         estimate = ctx.estimate(self.name, natoms)
         env = ctx.stage_env(self.name, estimate)
@@ -109,7 +110,7 @@ class AimsTipRelaxStage(Stage):
                summary.get("right_anchor"), electrode.left_anchor),
             "tip 全原子弛豫（pin_contact=%s，direction=%s），%s–%s 初始放置距离 %s Å，species 目录 %s"
             % (summary.get("contact_pinned"),
-               getattr(electrode, "tip_direction", "axis"),
+               getattr(electrode, "tip_direction", "open_face"),
                element, anchor_element,
                summary.get("placement_distance_A"), species),
             "prepare 只写输入与作业脚本，未提交任何远端命令",
@@ -166,15 +167,38 @@ class AimsTipRelaxStage(Stage):
     def _tip_directions(xyz, left: int, right: int, mode: str):
         """按 ``electrode.tip_direction`` 给出两枚 tip 的外推方向。
 
-        ``axis``(默认) 返回 (None, None) —— 交给 ``add_tip_au`` 沿两锚原子连线外推，
+        ``open_face``（默认）逐锚把 tip 放在锚原子烷基取代基（S–CH3/S–CH2R 的
+        甲基碳）的**反面**——也就是分子核心平面法向里没有取代基的一侧。两个锚的
+        取代基若在同一侧（syn 构象的两个 SMe 都朝下），两个 tip 自然落在同一侧；
+        取代基分居两侧（anti）时自然分居两侧。判不出开口面（无烷基取代基、取代基
+        几乎躺在核心平面里、分子非平面）时**逐锚**返回 None，由 ``add_tip_au``
+        回退到 axis 外推——不会把金属强行压进甲基。
+
+        ``axis`` 返回 (None, None) —— 交给 ``add_tip_au`` 沿两锚原子连线外推，
         与旧行为逐字节一致。``lone_pair`` 返回锚原子孤对方向的单位向量（以 S 为例：
         C–S–C 角平分线的反向），用于 S···S 连线与 S–C 键近共线的间位取代分子。
+
+        ``sandwich`` 返回分子核心平面法向的正/反两向：left 沿 +n、right 沿 −n，
+        两枚 tip 分居分子平面两侧，用于显式构造两侧（垂直）分子结的起始几何。
+        法向的符号按最大分量取正定死，保证同一几何每次得到同样的放置。
         """
         if mode == "axis":
             return None, None
+        atoms = read_xyz(xyz)
+        if mode == "open_face":
+            return _open_face_directions(atoms, left, right)
+        if mode == "sandwich":
+            normal = _core_plane_normal(atoms)
+            if normal is None:
+                raise StageError(
+                    "tip_direction=sandwich 判不出分子核心平面（重原子过少或近共线），"
+                    "请改用 axis 或 lone_pair")
+            big = max(range(3), key=lambda i: abs(normal[i]))
+            sign = 1.0 if normal[big] >= 0 else -1.0
+            n = (sign * normal[0], sign * normal[1], sign * normal[2])
+            return n, (-n[0], -n[1], -n[2])
         if mode != "lone_pair":
             raise StageError("未知的 electrode.tip_direction: %r" % (mode,))
-        atoms = read_xyz(xyz)
         out = []
         for label, idx in (("left", int(left)), ("right", int(right))):
             anchor = atoms[idx - 1]
@@ -189,11 +213,12 @@ class AimsTipRelaxStage(Stage):
                     "%s 锚定原子 %d 实得 %d 个" % (label, idx, len(nbrs)))
             (x1, y1, z1), (x2, y2, z2) = nbrs[0].coord(), nbrs[1].coord()
             vx, vy, vz = 2.0 * ax - x1 - x2, 2.0 * ay - y1 - y2, 2.0 * az - z1 - z2
-            norm = (vx * vx + vy * vy + vz * vz) ** 0.5
-            if norm < 1e-6:
+            length = (vx * vx + vy * vy + vz * vz) ** 0.5
+            if length < 1e-6:
                 raise StageError("tip_direction=lone_pair: %s 锚定原子的孤对方向退化" % label)
-            out.append((vx / norm, vy / norm, vz / norm))
+            out.append((vx / length, vy / length, vz / length))
         return out[0], out[1]
+
 
     # -- collect ----------------------------------------------------------- #
     def collect(self, ctx, stage_dir: Path) -> Collected:
@@ -226,6 +251,22 @@ class AimsTipRelaxStage(Stage):
             raise StageError("aims_tip_relax 无法量弛豫后的 %s–%s 键长: %s"
                              % (tip_element, anchor_element, exc)) from exc
         target = summary.get("anchor_au_s_target")
+        # 接触侧检查（2026-12-10，用户 m01246）：两枚 tip 的“锚->tip”键同向 = 两个
+        # 半无限电极落在分子同一侧。这是接触几何事实，只记录/告警，不阻断采集——
+        # syn 构象里两 SMe 同侧时，同侧就是该构象的物理结果；是否选该构象由用户决定。
+        tip_sides = None
+        conformer_changed = None
+        before_atoms = relaxed_atoms = None
+        try:
+            relaxed_atoms = read_aims_geometry(geometry)
+            before_atoms = read_aims_geometry(stage_dir / "geometry.in")
+        except (OSError, ValueError):
+            pass
+        if relaxed_atoms is not None:
+            tip_sides = _contact_sides(relaxed_atoms, left, right, tip_element)
+            if before_atoms is not None:
+                conformer_changed = _conformer_changed(
+                    before_atoms, relaxed_atoms, left, right, tip_element)
         # 2026-12-09 (m02283 ④)：本阶段此前完全不记软件版本。判据虽然只看
         # marker，但"换版本后 marker 措辞变化"只能靠版本入档 + 白名单核对兜住。
         text = (stage_dir / "aims.out").read_text(encoding="utf-8", errors="replace")
@@ -253,9 +294,30 @@ class AimsTipRelaxStage(Stage):
             "relax_log_bytes": status["bytes"],
             "software": software or None,
         }
+        if tip_sides is not None:
+            payload["contact_sides"] = {
+                "left": tip_sides["left"],
+                "right": tip_sides["right"],
+                "angle_deg": tip_sides["angle_deg"],
+                "cos": tip_sides["cos"],
+            }
+            payload["same_face"] = tip_sides["same_face"]
+        if conformer_changed is not None:
+            payload["conformer_changed"] = conformer_changed
         notes: list[str] = []
         if marker_warning:
             notes.append(marker_warning)
+        if tip_sides is not None and tip_sides["same_face"] is True:
+            notes.append(
+                "两侧 %s–%s 键同向（夹角 %.1f°）：两个半无限电极落在分子同一侧，"
+                "左右夹心几何不成立；G/S 不能当两侧结的纯异构体比较"
+                % (anchor_element, tip_element, tip_sides["angle_deg"]))
+        elif tip_sides is not None and tip_sides["same_face"] is None:
+            notes.append("两侧 %s–%s 键夹角 %.1f°：同侧/异侧无法判定"
+                         % (anchor_element, tip_element, tip_sides["angle_deg"]))
+        if conformer_changed is True:
+            notes.append("弛豫改变了两个锚甲基的同侧/异侧关系：起始构象可能与弛豫后"
+                         "几何不一致，syn/anti 标签与对照臂需复核")
         if target is not None:
             try:
                 target_value = float(target)
@@ -311,3 +373,162 @@ class AimsTipRelaxStage(Stage):
                 geometry, electrode.left_anchor, electrode.right_anchor, stage=self.name)
         except ValueError as exc:
             raise StageError("aims_tip_relax 无法定位锚定原子: %s" % exc) from exc
+
+# --------------------------------------------------------------------------- #
+# 开口面（open_face）放置与接触侧检查
+# --------------------------------------------------------------------------- #
+# 判据（全部文件内可复算，不消耗机时）：
+# * 核心平面 = 分子重原子（不含 H 与两枚 tip）的最小二乘平面；
+# * 烷基取代基 = 锚原子的 C 近邻里 H 数 >= 2 且最多者（S–CH3 / S–CH2R）；
+# * 开口面 = 核心平面法向中，取代基所在侧的**反面**；
+# * 同侧判定 = 两枚 tip 的“锚->tip”单位向量夹角 < 60°（同侧）/ > 120°（异侧），
+#   中间区间不判（分子非平面或 tip 方向介于两者之间时）。
+_OPEN_FACE_NEIGHBOR_A = 1.95   # 锚原子共价近邻上限（与 lone_pair 同口径）
+_OPEN_FACE_H = 1.15            # C–H 判键上限
+_OPEN_FACE_MIN_H = 2           # 至少 2 个 H 才当作烷基取代基（CH3/CH2）
+_OPEN_FACE_IN_PLANE = 0.15     # 取代基键在法向上的投影 < 15% 键长 → 无法定侧
+
+
+def _distance(a, b) -> float:
+    return norm(sub(a.coord(), b.coord()))
+
+
+def _neighbors(atoms, index: int, cutoff: float = _OPEN_FACE_NEIGHBOR_A) -> list[int]:
+    return [j for j in range(len(atoms))
+            if j != index and _distance(atoms[index], atoms[j]) < cutoff]
+
+
+def _hydrogen_count(atoms, index: int, cutoff: float = _OPEN_FACE_H) -> int:
+    return sum(1 for j in _neighbors(atoms, index, cutoff)
+               if atoms[j].element == "H")
+
+
+def _alkyl_neighbor(atoms, index: int) -> int | None:
+    """锚原子的烷基取代基碳（S–CH3 / S–CH2R）；判不出返回 None。"""
+    best, best_h = None, 0
+    for j in _neighbors(atoms, index):
+        if atoms[j].element != "C":
+            continue
+        h = _hydrogen_count(atoms, j)
+        if h >= _OPEN_FACE_MIN_H and h > best_h:
+            best, best_h = j, h
+    return best
+
+
+def _core_plane_normal(atoms, exclude=()) -> tuple[float, float, float] | None:
+    """重原子（不含 H 与 ``exclude`` 里的下标）的最小二乘平面法向；退化返回 None。"""
+    import numpy as np
+
+    coords = [a.coord() for i, a in enumerate(atoms)
+              if i not in exclude and a.element != "H"]
+    if len(coords) < 3:
+        return None
+    xyz = np.asarray(coords, dtype=float)
+    try:
+        _, _, vt = np.linalg.svd(xyz - xyz.mean(axis=0), full_matrices=False)
+    except np.linalg.LinAlgError:  # noexcept: 退化点集没有平面
+        return None
+    normal = vt[-1]
+    length = float(np.linalg.norm(normal))
+    if length < 1e-9:
+        return None
+    return tuple(float(v / length) for v in normal)
+
+
+def _open_face_direction(atoms, index: int, normal) -> tuple[float, float, float] | None:
+    """单锚开口面方向（``index`` 为 0-based）：核心平面法向中甲基的反面。"""
+    if normal is None:
+        return None
+    alkyl = _alkyl_neighbor(atoms, index)
+    if alkyl is None:
+        return None
+    ax, ay, az = atoms[index].coord()
+    bx, by, bz = atoms[alkyl].coord()
+    vx, vy, vz = bx - ax, by - ay, bz - az
+    length = (vx * vx + vy * vy + vz * vz) ** 0.5
+    if length < 1e-6:
+        return None
+    along = vx * normal[0] + vy * normal[1] + vz * normal[2]
+    if abs(along) < _OPEN_FACE_IN_PLANE * length:
+        return None   # 取代基几乎躺在核心平面里：两侧同样开阔，交回 axis
+    sign = -1.0 if along > 0 else 1.0
+    return (sign * normal[0], sign * normal[1], sign * normal[2])
+
+
+def _open_face_directions(atoms, left: int, right: int):
+    """两个锚（1-based）各自的开口面方向；判不出的那侧返回 None（逐锚回退 axis）。"""
+    normal = _core_plane_normal(atoms)
+    dirs = [_open_face_direction(atoms, int(index) - 1, normal)
+            for index in (left, right)]
+    return dirs[0], dirs[1]
+
+
+def _contact_sides(atoms, left: int, right: int, tip_element: str = "Au") -> dict | None:
+    """两侧锚–tip 键的方向与夹角（atoms = 分子 + 两枚 tip；锚为 1-based）。
+
+    返回 ``left``/``right`` 单位向量、夹角与 ``same_face``；不是恰好两枚 tip
+    或锚下标越界时返回 None（只跳过报告，不阻断采集）。
+    """
+    tips = [i for i, atom in enumerate(atoms) if atom.element == tip_element]
+    if len(tips) != 2:
+        return None
+    anchors = (int(left) - 1, int(right) - 1)
+    if any(a < 0 or a >= len(atoms) or a in tips for a in anchors):
+        return None
+    dist = [[_distance(atoms[t], atoms[a]) for a in anchors] for t in tips]
+    if dist[0][0] + dist[1][1] <= dist[0][1] + dist[1][0]:
+        pair = ((tips[0], anchors[0]), (tips[1], anchors[1]))
+    else:
+        pair = ((tips[1], anchors[0]), (tips[0], anchors[1]))
+    dirs = [unit(sub(atoms[t].coord(), atoms[a].coord())) for t, a in pair]
+    cos = max(-1.0, min(1.0, dot(dirs[0], dirs[1])))
+    return {
+        "left": list(dirs[0]),
+        "right": list(dirs[1]),
+        "angle_deg": math.degrees(math.acos(cos)),
+        "cos": cos,
+        "same_face": True if cos > 0.5 else (False if cos < -0.5 else None),
+    }
+
+
+def _methyl_sides(atoms, left: int, right: int, normal) -> dict[str, int | None]:
+    """每个锚（1-based）的烷基侧号：+1/-1 = 取代基在法向同侧/反侧，None = 判不出。"""
+    sides: dict[str, int | None] = {}
+    for label, index in (("left", int(left) - 1), ("right", int(right) - 1)):
+        side = None
+        if normal is not None and 0 <= index < len(atoms):
+            alkyl = _alkyl_neighbor(atoms, index)
+            if alkyl is not None:
+                ax, ay, az = atoms[index].coord()
+                bx, by, bz = atoms[alkyl].coord()
+                dx, dy, dz = bx - ax, by - ay, bz - az
+                length = (dx * dx + dy * dy + dz * dz) ** 0.5
+                along = dx * normal[0] + dy * normal[1] + dz * normal[2]
+                if length > 1e-6 and abs(along) > 0.2 * length:
+                    side = 1 if along > 0 else -1
+        sides[label] = side
+    return sides
+
+
+def _conformer_changed(before, after, left: int, right: int,
+                       tip_element: str = "Au") -> bool | None:
+    """弛豫前后两锚甲基的“同侧/异侧”关系是否改变。
+
+    法向的符号是任意的（SVD 主轴），所以只比较两个锚的**关系**：关系翻转意味着
+    弛豫中有一个甲基绕 S–C 转到了另一面，syn/anti 构象标签可能已不再对应弛豫后
+    的几何。哪个锚翻转在对称情形下不可判定，因此只给出“改变了没有”。
+    """
+    tips_before = [i for i, a in enumerate(before) if a.element == tip_element]
+    tips_after = [i for i, a in enumerate(after) if a.element == tip_element]
+    if len(tips_before) != 2 or len(tips_after) != 2:
+        return None
+    normal_before = _core_plane_normal(before, exclude=set(tips_before))
+    normal_after = _core_plane_normal(after, exclude=set(tips_after))
+    if normal_before is None or normal_after is None:
+        return None
+    sides_before = _methyl_sides(before, left, right, normal_before)
+    sides_after = _methyl_sides(after, left, right, normal_after)
+    if None in sides_before.values() or None in sides_after.values():
+        return None
+    return (sides_before["left"] == sides_before["right"]) != (
+        sides_after["left"] == sides_after["right"])

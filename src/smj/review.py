@@ -385,7 +385,8 @@ def _structure_checkpoint_issues(result: ReviewResult, run_dir: Path) -> None:
 # --------------------------------------------------------------------------- #
 def _structure_review(result: ReviewResult, build_dir: Path | None,
                       geometry: str | Path | None = None,
-                      metadata: Mapping[str, Any] | None = None) -> None:
+                      metadata: Mapping[str, Any] | None = None,
+                      require_two_sides: bool = False) -> None:
     if build_dir is None:
         result.add("warning", "geometry_missing",
                    "无 electrode_build 阶段目录，结构几何复核跳过（阶段未 prepare？）")
@@ -435,11 +436,12 @@ def _structure_review(result: ReviewResult, build_dir: Path | None,
     }
     if verdict.get("passed") and not verdict.get("warnings"):
         result.add("info", "structure_ok", "结构几何闸门通过")
-    _anchor_report(result, geo_path, meta)
+    _anchor_report(result, geo_path, meta, require_two_sides=require_two_sides)
 
 
 def _anchor_report(result: ReviewResult, geo_path: Path,
-                   meta: Mapping[str, Any]) -> None:
+                   meta: Mapping[str, Any],
+                   require_two_sides: bool = False) -> None:
     """锚定接触几何（M–X 距离 / C–X–M 角）——只报告，不判定。
 
     ``validate_junction_geometry`` 已核 Au–S 锚定是否在带内；这里补的是**角度**：
@@ -463,6 +465,8 @@ def _anchor_report(result: ReviewResult, geo_path: Path,
             metal = str(value["element"])
     contacts = anchor_contacts(atoms, metal_element=metal)
     result.structure["anchors"] = contacts
+    _same_side_report(result, atoms, meta)
+    _electrode_sides_report(result, atoms, meta, require_two_sides=require_two_sides)
     if not contacts:
         result.add("info", "structure:anchor_contacts",
                    "未找到贴着 %s 的锚定原子（S/N/Se）：接触几何无法报告" % metal)
@@ -479,6 +483,125 @@ def _anchor_report(result: ReviewResult, geo_path: Path,
         parts.append(text)
     result.add("info", "structure:anchor_contacts",
                "锚定接触：%s（只报告；合格区间取决于锚定化学与位点）" % "；".join(parts))
+
+
+def _same_side_report(result: ReviewResult, atoms, meta: Mapping[str, Any]) -> None:
+    """两侧电极的锚–金属键是否同向（接触几何事实，只告警；2026-12-10 用户 m01246）。
+
+    与 ``aims_tip_relax.collect`` 的 ``contact_sides`` 同口径：锚->tip 单位向量
+    夹角 < 60° 记为同侧、> 120° 记为异侧，中间区间不判。缺 tip/linker 索引的旧
+    metadata 直接跳过（不报错）。
+    """
+    try:
+        left_tip = int(meta["left_tip_index"]) - 1
+        right_tip = int(meta["right_tip_index"]) - 1
+        left_link = int(meta["left_linker_index"]) - 1
+        right_link = int(meta["right_linker_index"]) - 1
+    except (KeyError, TypeError, ValueError):
+        return
+    try:
+        from smj.junction.geometry import dot, sub, unit
+
+        dirs = [unit(sub(atoms[tip].coord(), atoms[link].coord()))
+                for tip, link in ((left_tip, left_link), (right_tip, right_link))]
+    except (IndexError, ValueError, ZeroDivisionError):
+        return
+    cos = max(-1.0, min(1.0, dot(dirs[0], dirs[1])))
+    angle = math.degrees(math.acos(cos))
+    if cos > 0.5:
+        result.add(
+            "warning", "contact_same_side",
+            "两侧电极的锚->金属键同向（夹角 %.1f°）：两个半无限电极位于分子同一侧，"
+            "不是左右夹心几何（接触几何事实，只告警、不改机械判据）" % angle)
+    elif cos < -0.5:
+        result.add(
+            "info", "contact_two_sides",
+            "两侧电极的锚->金属键反向（夹角 %.1f°）：电极分居分子两侧" % angle)
+    else:
+        result.add(
+            "info", "contact_sides_unclear",
+            "两侧电极的锚->金属键夹角 %.1f°：同侧/异侧无法判定" % angle)
+
+
+def _electrode_sides_report(result: ReviewResult, atoms, meta: Mapping[str, Any],
+                            require_two_sides: bool = False) -> None:
+    """两侧电极团簇是否分居分子两侧（器件几何事实；2026-12-11）。
+
+    与 ``_same_side_report`` 互补：那里看的是锚->tip 键方向（分子-接触层面），
+    这里看的是**电极团簇质心**相对分子质心的方位（器件层面）。两个半无限电极
+    从同一侧接触分子时，几何上不是标准 facing-lead 两探针，G/S 不能与两侧结
+    直接比较——旧流程只按 tip 方向装电极、没有这层检查，所以同侧结会静默通过。
+
+    判据：比较两侧团簇质心相对分子质心的 z 位移（器件 cell 输运轴 z）；同号
+    记同侧、异号记异侧，|Δz| < 1 Å 不判。不用两质心方向的夹角：两个团簇横向
+    错开时夹角会虚大（m0-syn 实测 79.4°），把同侧误判成 unclear。
+
+    ``review.require_two_sides=true`` 时同侧/判不出都记 ``error``（review blocked，
+    报告工程判定失败）；默认只告警/记录，不改机械判据。
+    """
+    try:
+        original = int(meta["original_atom_count"])
+        left_tip = int(meta["left_tip_index"]) - 1
+        right_tip = int(meta["right_tip_index"]) - 1
+        left_idx = [int(i) - 1 for i in meta["left_electrode_indices"]]
+        right_idx = [int(i) - 1 for i in meta["right_electrode_indices"]]
+    except (KeyError, TypeError, ValueError):
+        if require_two_sides:
+            result.add(
+                "error", "electrode_sides_unclear",
+                "无法判定电极侧：metadata 缺电极索引（旧 run 或建结失败）；"
+                "review.require_two_sides=true 要求确认电极分居分子两侧")
+        return
+    molecule = [i for i in range(original) if i not in (left_tip, right_tip)]
+    if (not molecule or not left_idx or not right_idx
+            or max(molecule + left_idx + right_idx) >= len(atoms)):
+        if require_two_sides:
+            result.add(
+                "error", "electrode_sides_unclear",
+                "无法判定电极侧：电极/分子原子索引不可用；"
+                "review.require_two_sides=true 要求确认电极分居分子两侧")
+        return
+    try:
+        def centroid(indices):
+            coords = [atoms[i].coord() for i in indices]
+            n = float(len(coords))
+            return (sum(c[0] for c in coords) / n,
+                    sum(c[1] for c in coords) / n,
+                    sum(c[2] for c in coords) / n)
+
+        c_mol = centroid(molecule)
+        c_left = centroid(left_idx)
+        c_right = centroid(right_idx)
+    except (IndexError, ValueError, ZeroDivisionError):
+        if require_two_sides:
+            result.add(
+                "error", "electrode_sides_unclear",
+                "无法判定电极侧：坐标读取失败；review.require_two_sides=true "
+                "要求确认电极分居分子两侧")
+        return
+    # 电极团簇在器件 cell 里沿 z 两侧延伸（输运轴 z）；按质心的 z 位移判方位。
+    # 不能用两质心方向的夹角：两个团簇横向错开（分子长轴沿 x）时夹角会虚大，
+    # 把"同侧"误判成 79°（m0-syn 实测），所以只看 z 符号。
+    dz_left = c_left[2] - c_mol[2]
+    dz_right = c_right[2] - c_mol[2]
+    note = "；review.require_two_sides=true 要求电极分居分子两侧" if require_two_sides else ""
+    if abs(dz_left) < 1.0 or abs(dz_right) < 1.0:
+        result.add(
+            "error" if require_two_sides else "info", "electrode_sides_unclear",
+            "两侧电极团簇相对分子质心的 z 位移不足（%+.2f / %+.2f Å）："
+            "同侧/异侧无法判定%s" % (dz_left, dz_right, note))
+        return
+    if dz_left * dz_right > 0:
+        result.add(
+            "error" if require_two_sides else "warning", "electrode_same_side",
+            "两个电极团簇都在分子同一侧（z 位移 %+.1f / %+.1f Å）：共面/侧接触器件，"
+            "不是标准 facing-lead 两探针；G/S 不能与两侧结的数值直接比较%s"
+            % (dz_left, dz_right, note))
+    else:
+        result.add(
+            "info", "electrode_two_sides",
+            "两个电极团簇分居分子两侧（z 位移 %+.1f / %+.1f Å）：标准 facing-lead "
+            "两探针几何" % (dz_left, dz_right))
 
 
 # --------------------------------------------------------------------------- #
@@ -993,7 +1116,8 @@ def review_run(target: Any, *, force: bool = True,
         build_dir = find_build_dir(run_dir)
     if review_cfg.auto_connection_check:
         _auto_connection_check(result, run_dir, build_dir, review_cfg)
-    _structure_review(result, build_dir, geometry=geometry, metadata=metadata)
+    _structure_review(result, build_dir, geometry=geometry, metadata=metadata,
+                      require_two_sides=review_cfg.require_two_sides)
     _structure_checkpoint_issues(result, run_dir)
     _connection_check_review(result, build_dir, review_cfg)
     _provenance_review(result, run_dir, cfg)

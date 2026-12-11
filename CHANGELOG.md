@@ -4,6 +4,59 @@
 
 ## 未发布
 
+### tip 贴装方向：open_face 成为默认（2026-12-10）
+
+- 新默认 `electrode.tip_direction: open_face`：逐锚把 tip 放在锚原子烷基取代基
+  （S–CH3 的甲基碳）的反面，即锚原子真正开口的一侧；核心平面用去 H 重原子
+  （不含 tip）的最小二乘平面，判不出（无烷基取代基 / 取代基躺在核心平面里 /
+  非平面）的锚**逐锚回退** axis。`axis`（旧默认）与 `lone_pair` 行为不变。
+- 为什么：旧 axis 把两枚 tip 沿锚–锚连线外推，S–CH3 体系里这条线几乎穿过甲基；
+  tip 弛豫后金团簇会被推到甲基反面、甚至两枚 tip 落到分子同一侧（M0-syn /
+  O-Me 实测），G/S 不再是"两侧夹心结"的量。open_face 优先按每个锚自己的开口
+  面放置；判不出（如 M0 的甲基偏出平面只有 0.06/0.16 Å，3.3%/8.9% < 15%）就
+  逐锚回退 axis。M0-syn/m0-anti 实测两锚都回退 axis，放置与旧行为一致；syn 的
+  同侧（17.7°）是弛豫的对称结果，anti 异侧（180°）不变。只有甲基明显偏向一侧
+  的体系（如 O-Me，open_face 判出两锚同向 −z）才真正走开口面放置。
+- `aims_tip_relax.collect` 新增事实记录：`contact_sides`（两侧锚→tip 键夹角/
+  同侧判定）、`same_face`、`conformer_changed`（弛豫前后两锚甲基"同侧/异侧"
+  关系翻转），并把同侧/翻转写进 notes。`smj review` 对同侧几何报
+  `contact_same_side` warning、异侧报 `contact_two_sides` info——都是接触几何
+  事实，**不改机械判据**，需要用户自己决定是否接受同侧器件。
+- 旧 run 复核：run_spec 记录 `tip_direction: axis` 的旧 run 与当前默认
+  `open_face` 会判 `provenance_drift`（epoch 不同）。按原口径复核时在 run 的
+  `smj.yaml` 显式写 `tip_direction: axis` 即可（axis 仍从协议剥离，此时只是
+  `provenance_schema_evolved` 告警）。
+- 另加 `tip_direction: sandwich`：两枚 tip 沿分子核心平面法向的 +n/−n 分放
+  两侧（法向符号按最大分量取正定死，可复现），用于显式构造两侧/垂直结的起始
+  几何；M0-syn 实测两 tip 落在 ±z 两侧、Au–S 2.35 Å、最近非锚原子 2.6/2.8 Å。
+- 测试：`tests/test_tip_direction.py`（默认值、open_face 几何、回退、sandwich、
+  lone_pair 回归）、`tests/test_tip_contact_sides.py`（同侧/异侧/无法判定、构象
+  翻转）、`tests/test_review_provenance.py`（axis 旧 run vs 新默认判漂移）。
+
+### review 增加电极侧检查（2026-12-11）
+
+- `smj review` 在 `_anchor_report` 旁新增 `_electrode_sides_report`：读
+  `electrode_metadata.json` 的 `left/right_electrode_indices`，比较两侧电极
+  团簇质心相对分子质心的 **z 位移**（器件 cell 输运轴 z）。同号报
+  `electrode_same_side` warning（共面/侧接触器件，不是标准 facing-lead 两探针，
+  G/S 不能与两侧结直接比较），异号记 `electrode_two_sides` info，|Δz|<1 Å 记
+  `electrode_sides_unclear` info。只标不改机械判据（与 `contact_same_side`
+  一样是器件几何事实）。
+- 为什么不用两质心方向的夹角：两个团簇横向错开（分子长轴沿 x）时夹角会虚大，
+  m0-syn 实测 79.4°，把同侧误判成 unclear；z 位移才对应"两个半无限电极是否
+  分居 z 两端"。
+- 实测三份 junction（review --force）：m0-syn → `contact_same_side`(17.6°) +
+  `electrode_same_side`(Δz +9.6/+9.7 Å)；m0-syn-sw → `contact_two_sides`(144.3°)
+  + `electrode_two_sides`(+9.4/−9.2 Å)；m0-anti → `contact_two_sides`(180.0°) +
+  `electrode_two_sides`(−9.0/+9.0 Å)。三份 status 仍是 passed、errors 0。
+- 测试：`tests/test_review_electrode_sides.py`（同侧 warning、两侧 info、垂直
+  unclear、缺 metadata / 旧 run 缺电极索引静默）。
+- 新增开关 `review.require_two_sides`（默认 false）：打开后要求电极团簇分居
+  分子两侧——同侧或判不出（|Δz|<1 Å / 缺电极索引）都记 `error`，
+  `ReviewResult.finalize` 判 `blocked`，报告工程判定失败；两侧几何照常 `passed`。
+  实测 m0-syn（同侧）→ blocked、errors 1；m0-anti（两侧）→ passed、errors 0。
+
+
 ### E_F 灵敏度诊断（C0）
 
 - 新增 `smj analyze --fermi-sensitivity`：在同一份 `TE.dat` 上把费米能平移
