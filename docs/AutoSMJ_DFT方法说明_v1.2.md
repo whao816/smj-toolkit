@@ -5,9 +5,9 @@
 **泛函、基组档位与程序实际跑过的算例**
 
 - **文档版本**：v1.2
-- **编制日期**：2026-11-22
-- **适用版本**：smj-toolkit 0.2.x（主链 FHI-aims + Aitranss）
-- **证据基线**：docs/validation-0.2.0.md、docs/validation-0.2.2rc1.md、demo/、runs/（59 条历史 run + 2026-11-22 light/tight 四臂 + vdW on/off 两臂）
+- **编制日期**：2026-11-22（2026-12-11 按 runs/ 重建）
+- **适用版本**：smj-toolkit 0.2.x–0.4.x（主链 FHI-aims + Aitranss）
+- **证据基线**：docs/validation-0.2.0.md、docs/validation-0.2.2rc1.md、docs/validation-0.4.0.md、demo/、runs/（82 条主链 run + 2026-11-22 light/tight 四臂 + vdW on/off 两臂；SIESTA 分支 11 条另见专文）
 
 *本报告只依据仓库中的源码默认值、验证记录与算例产物；未标注“已跑”的内容均为默认配置或建议，不当作已验证结论。*
 
@@ -17,7 +17,7 @@
 >
 > 核心结论：主链的电子结构统一为 FHI-aims 221103、PBE 泛函、light 档 species（H/C/N/S/Au）、Tkatchenko–Scheffler Hirshfeld vdW 与标量 ZORA；几何优化用 BFGS、力判据 1e-2 eV/Å；输运用 Aitranss NEGF、σ = 0.05/0.10 Ha、300 K。
 >
-> 0.2.0 版本在真实集群上完成了 BDT、AZ、2CN 三套体系的整链验证（86/92/128 原子，301 点），runs/ 中另有 40 条历史整链算例（最大 218 原子），2026-11-22 又补了 4 条 light/tight 臂（见 9.6）与 2 条 vdW-off 臂（见 9.7）；所有进入 SCF 的算例均为 PBE。tight 档位原先只完成分子优化，2026-11-22 补做了 AZ 与 2CN 两条整链输运对照（见 9.6），但仍只有两个体系、一个能量窗，不构成基组收敛；vdW 开关同样只覆盖这两个体系（见 9.7）；主链仍未做泛函、k 点或电极层数收敛对照。
+> 0.2.0 版本在真实集群上完成了 BDT、AZ、2CN 三套体系的整链验证（86/92/128 原子，301 点），runs/ 中另有 57 条主链整链算例（最大 218 原子；et7h-bs2 的 SCF 记录为 226 原子、末段未收），2026-11-22 又补了 4 条 light/tight 臂（见 9.6）与 2 条 vdW-off 臂（见 9.7）；所有进入 SCF 的算例均为 PBE。tight 档位原先只完成分子优化，2026-11-22 补做了 AZ 与 2CN 两条整链输运对照（见 9.6），但仍只有两个体系、一个能量窗，不构成基组收敛；vdW 开关同样只覆盖这两个体系（见 9.7）；主链仍未做泛函、k 点或电极层数收敛对照。
 
 ## 1 文档目的与范围
 
@@ -27,16 +27,16 @@
 
 **“测试过”的判定：** 在 demo/ 或 runs/ 中留下阶段产物（control.in、input_summary.json、results.json 等）且状态为 collected 的算例；只有配置、提交记录或计划、没有产物的，记为“已尝试/未完成”，不写成“跑过”。
 
-**依据：** ① src/smj/config.py、src/smj/junction/tcontrol.py 与 control_scf.in/control_relax.in 的默认值；② docs/validation-0.2.0.md 与 docs/validation-0.2.2rc1.md 的验证记录；③ runs/ 下 59 条 run 的 state.json、run_spec.json 与各阶段 input_summary.json；④ demo/ 下的产物与 Gaussian 日志。
+**依据：** ① src/smj/config.py、src/smj/junction/tcontrol.py 与 control_scf.in/control_relax.in 的默认值；② docs/validation-0.2.0.md 与 docs/validation-0.2.2rc1.md 的验证记录；③ runs/ 下 82 条主链 run（另有 SIESTA 分支 11 条）的 state.json、run_spec.json 与各阶段 input_summary.json；④ demo/ 下的产物与 Gaussian 日志。
 
 **术语：** 本文说的“基组”指 FHI-aims 的 species 档位（light/tight）。FHI-aims 用数值原子轨道，基函数、嵌入势和价电子配置都写在 species 文件里，和 Gaussian 的 6-31G(d) 不是同一套记号；文中出现 6-31G(d) 时，指的是第 8 节的 Gaussian 对照分支。
 
 ## 2 结论速览
 
 - **生产口径：** FHI-aims 221103，PBE（GGA），light species（H/C/N/S/Au），vdw_correction_hirshfeld（TS），relativistic atomic_zora scalar；BFGS 力判据 1e-2 eV/Å；Aitranss NEGF，σ = 0.05/0.10 Ha，300 K。
-- **已跑的硬证据：** 0.2.0 真实集群三体系整链（86/92/128 原子，301 点）；runs/ 40/59 条整链完成，最大 218 原子；9 条自旋极化、5 条 +1 电荷算例；所有 SCF 均为 PBE；除 2026-11-22 的两条 tight 整链（9.6）外均为 light。
+- **已跑的硬证据：** 0.2.0 真实集群三体系整链（86/92/128 原子，301 点）；runs/ 57/82 条整链完成，最大 218 原子（et7h-bs2 的 SCF 记录为 226 原子，末段未收）；10 条自旋极化、5 条 +1 与 1 条 −1 电荷算例；所有 SCF 均为 PBE；除 2026-11-22 的两条 tight 整链（9.6）外均为 light。
 - **尚未验证：** 2026-11-22 前 tight 只到 molecule_opt；现已有 AZ/2CN 两条 tight 整链（9.6），但只有两个体系、一个能量窗，仍不构成基组收敛；vdW 开关已有 AZ/2CN 开/关各一条整链（9.7），同样只有两个体系；没有泛函对比（无 PBE0/HSE/SCAN）；没有 k 点、电极层数或 SOC 对照；FHI-aims 分支不做虚频检查。
-- **一句话：** PBE/light + TS-vdW + scalar ZORA 的 FHI-aims，配 0.05/0.10 Ha 的 Aitranss NEGF；这套组合在 86–218 原子的金结上跑通过；tight 档只在 AZ/2CN 上补了两条对照链。
+- **一句话：** PBE/light + TS-vdW + scalar ZORA 的 FHI-aims，配 0.05/0.10 Ha 的 Aitranss NEGF；这套组合在 86–226 原子的金结上跑通过；tight 档只在 AZ/2CN 上补了两条对照链。
 
 ## 3 计算流程与引擎分工
 
@@ -122,7 +122,7 @@ Au 的 species 文件带 4f 是 light 档的默认；如果换成不含 4f 的 A
 | 接触约束 | pin_contact false；strip_thiol_h null | 主链默认；算例按需显式设置 |
 | tip 优化 | 全原子 BFGS；电极成结后冻结 | relax=false |
 | 电极 | fcc111.au.clusters.37_atoms；每侧 37 Au；nlayers 3 | 库文件建议 3 层 |
-| 结规模 | 86–218 原子（实测） | 见 9.4 |
+| 结规模 | 86–226 原子（实测） | 见 9.4 |
 | 表面原子索引 | 每个结 3+3 个 | review 阶段人工复核 |
 
 力判据用的是最大力分量，不是 RMS；因此 1e-2 eV/Å 比很多 Gaussian 默认的 RMS 判据更严。
@@ -231,26 +231,26 @@ demo 目录下另有 fullrelax 与 base 两条链，其 molecule_opt 用 Gaussia
 
 ### 9.4 runs/ 语料覆盖
 
-runs/ 下共 59 条 run（不含 _archive），40 条所有阶段 collected、19 条部分完成。覆盖情况如下。
+runs/ 下共 82 条主链 run（不含 _archive、SIESTA 分支 11 条与 2026-11-22 的 light/tight、vdW 两组对照），57 条所有阶段 collected、25 条部分完成。覆盖情况如下。
 
 **表 10 runs/ 语料覆盖矩阵**
 
 | 维度 | 覆盖情况 |
 | --- | --- |
-| run 总数 | 59（不含 _archive）；完整 40，部分 19 |
-| 引擎 | FHI-aims 59/59；Gaussian 仅 demo 的分子优化 |
-| 泛函 | PBE 59/59；进入 SCF 的 51 条均为 pbe |
-| species | 留下 molecule_opt 摘要的 47 条中：light 44，tight 3（仅 molecule_opt）；另有 2026-11-22 的 2 条 tight 整链（见 9.6） |
-| 自旋 | 51 条 SCF 摘要：none 42，collinear 9 |
-| 电荷 | 0（多数）；+1（ttf 5 条） |
-| 结规模 | 86–218 原子 |
+| run 总数 | 82（主链；不含 _archive、SIESTA 分支与两组对照）；完整 57，部分 25 |
+| 引擎 | FHI-aims 82/82；Gaussian 仅 demo 的分子优化；SIESTA 分支 11 条见专文 |
+| 泛函 | PBE 82/82；进入 SCF 的 69 条均为 pbe |
+| species | 留下 molecule_opt 摘要的 68 条中：light 62，tight 3（仅 molecule_opt），genecp 3（p-ben-cuii 的 Gaussian 对照）；另有 2026-11-22 的 2 条 tight 整链（见 9.6） |
+| 自旋 | 69 条 SCF 摘要：none 59，collinear 10 |
+| 电荷 | 0（63 条）；+1（ttf 5 条）；−1（b1-anion 1 条） |
+| 结规模 | 86–226 原子 |
 | 锚定 | S–Au 多数；N–Au（bpy、ppd、di-fcfr/di-pcpr）；按 Au 索引（ttf、ifs、et7h） |
 | 能量窗 | 绝对 Ha 301 点（验证体系）与 eV 相对 E_F（默认窗口）两套 |
-| 最大体系 | 218 原子（et7h-bsm2）；214（di-fcfr）；210（di-pcpr） |
+| 最大体系 | 226 原子（et7h-bs2）；218（et7h-bsm2）；214（di-fcfr）；210（di-pcpr） |
 
-部分完成的 19 条分四类：44dpa 的 8 条参数扫描（d225–d285、tw15–tw90）；bdt 的 3 条几何/网格对照（bdt-dense、bdt-anchor24、bdt-anchor24-dense）；a2-z-pinned、et7h-bs2 各 1 条；compare-2026-11-15 的 6 条 light/tight 对照。
+部分完成的 25 条分五类：44dpa 的 8 条参数扫描（d225–d285、tw15–tw90）；bdt 的 3 条几何/网格对照（bdt-dense、bdt-anchor24、bdt-anchor24-dense）；compare-2026-11-15 的 6 条 light/tight 对照；a2-z-pinned、et7h-bs2 各 1 条；其余 6 条为 2026-11-22 之后新增（m0-syn-sw、nap-sh-thermal、odt-thermal-d9、p-ben-cuii 的 3 条）。
 
-完整链的 40 条见附录 A；其中 ttf-lone-pair 与 ttf-lone-pair-release 状态完整但 junction_analyze 没有数值结果，附录中以“—”标出。
+完整链的 57 条见附录 A；其中 ttf-lone-pair 与 ttf-lone-pair-release 状态完整但 junction_analyze 没有数值结果，附录中以“—”标出。
 
 ### 9.5 非默认参数的实际使用
 
@@ -321,7 +321,7 @@ AZ 用中性二硫醇（C10H8S2，20 原子；tip 阶段 strip 掉 S–H），�
 - **电极：** 37 Au/侧、3 层；没有 55 原子电极或 4/5 层的收敛研究。
 - **频率：** FHI-aims 分支不做虚频；只有 Gaussian demo 有 freq。
 - **接触扫描：** 44dpa 距离/扭转扫描与 bdt-anchor24 都只完成部分阶段，未形成完整曲线。
-- **体系规模：** 最大 218 原子；更大体系未测。
+- **体系规模：** 最大 218 原子（完整链；et7h-bs2 的 SCF 记录 226 原子但末段未收）；更大体系未测。
 
 如果要把这套方法写进论文或审稿回复，建议至少补第三/第四个体系的 tight 整链与 vdW 开关、一组 PBE0 单点，以及 4/5 层电极对照。以上是建议，仓库中没有这些算例，本报告不把它们当作已跑结果。
 
@@ -344,9 +344,9 @@ AZ 用中性二硫醇（C10H8S2，20 原子；tip 阶段 strip 掉 S–H），�
 
 核查顺序：state.json（阶段是否 collected）→ 各阶段 input_summary.json（本轮实际参数）→ control.in（交给 FHI-aims 的原文）→ junction_analyze/results.json（数值结果）。demo/ 下 state.json 的阶段名 gaussian_opt 是历史命名，对应 molecule_opt，不代表本轮一定跑了 Gaussian；以 molecule_opt/input_summary.json 的 engine 字段为准。
 
-## 附录 A 40 条整链完成 run 清单
+## 附录 A 57 条整链完成 run 清单
 
-数据来自 runs/&lt;组&gt;/&lt;run&gt;/ 下的 state.json、run_spec.json、aims_scf/input_summary.json 与 junction_analyze/results.json。run id 即末级目录名；锚定为左/右锚定原子（S/N 或 Au 索引）；pin 为接触是否钉扎；col = collinear；L0 单位 G0；S 单位 µV/K；“—”表示状态完整但无结果数值。本表是 2026-11-22 之前的 40 条历史整链，不含当日新增的 light/tight 四臂（见 9.6）与 vdW on/off 两臂（见 9.7）。
+数据来自 runs/&lt;组&gt;/&lt;run&gt;/ 下的 state.json、run_spec.json、aims_scf/input_summary.json 与 junction_analyze/results.json。run id 即末级目录名；锚定为左/右锚定原子（S/N 或 Au 索引）；pin 为接触是否钉扎；col = collinear；L0 单位 G0；S 单位 µV/K；“—”表示状态完整但无结果数值。本表按 2026-12-11 重建时的 runs/ 全量生成（57 条主链完整链），不含当日新增的 light/tight 四臂（见 9.6）、vdW on/off 两臂（见 9.7）与 SIESTA 分支 11 条（见 validation-siesta 专文）。
 
 **表 A1 整链完成 run（按 run id 排序）**
 
@@ -359,39 +359,56 @@ AZ 用中性二硫醇（C10H8S2，20 原子；tip 阶段 strip 掉 S–H），�
 | 5 | 44dpa | 106 | S/S | 否 | none | 0 | 0.0138 | +6.2 |
 | 6 | a2-e | 106 | S/S | 是 | none | 0 | 0.0091 | +9.2 |
 | 7 | a2-z | 106 | S/S | 否 | none | 0 | 0.8938 | +17.8 |
-| 8 | az | 92 | S/S | 否 | none | 0 | 0.3806 | +54.1 |
-| 9 | az-sac | 104 | S/S | 否 | none | 0 | 0.0360 | -12.2 |
-| 10 | az-sh | 92 | S/S | 否 | none | 0 | 0.4176 | +74.3 |
-| 11 | az-sme | 100 | S/S | 否 | none | 0 | 0.0807 | -3.5 |
-| 12 | azo-e | 98 | S/S | 否 | none | 0 | 0.1303 | +60.2 |
-| 13 | azo-z | 98 | S/S | 否 | none | 0 | 0.0621 | +58.2 |
-| 14 | bdt | 86 | S/S | 否 | none | 0 | 0.2789 | +34.5 |
-| 15 | bpy | 94 | N/N | 否 | none | 0 | 0.0012 | -24.7 |
-| 16 | ddt | 106 | S/S | 否 | none | 0 | 6.095e-05 | +17.0 |
-| 17 | di-fcfr | 214 | N/N | 否 | col | 0 | 0.0139 | -119.3 |
-| 18 | di-pcpr | 210 | N/N | 否 | col | 0 | 0.0064 | -119.8 |
-| 19 | et7h-bsm2 | 218 | 135/136 | 否 | none | 0 | 2.875e-05 | +229.1 |
-| 20 | hdt | 94 | S/S | 否 | none | 0 | 0.0016 | +13.6 |
-| 21 | ifs-bs | 152 | 39/41 | 否 | col | 0 | 0.0371 | +6.2 |
-| 22 | ifs-triplet | 152 | 39/41 | 否 | col | 0 | 0.0249 | +27.6 |
-| 23 | ind-sac | 103 | S/S | 否 | none | 0 | 0.0142 | +4.1 |
-| 24 | ind-sh | 91 | S/S | 否 | none | 0 | 0.3170 | +39.8 |
-| 25 | ind-sme | 99 | S/S | 否 | none | 0 | 0.0512 | +4.3 |
-| 26 | nap-sac | 104 | S/S | 否 | none | 0 | 0.0081 | +0.6 |
-| 27 | nap-sh | 92 | S/S | 否 | none | 0 | 0.1903 | +42.1 |
-| 28 | nap-sme | 100 | S/S | 否 | none | 0 | 0.0297 | +2.8 |
-| 29 | odt | 100 | S/S | 否 | none | 0 | 2.936e-04 | +15.1 |
-| 30 | ppd | 90 | N/N | 否 | none | 0 | 0.0452 | +10.2 |
-| 31 | ppd-pin | 90 | N/N | 是 | none | 0 | 0.0254 | +33.6 |
-| 32 | sme | 94 | S/S | 否 | none | 0 | 0.0564 | +1.5 |
-| 33 | sme-axis | 94 | S/S | 是 | none | 0 | 0.0039 | +2.2 |
-| 34 | sme13 | 94 | S/S | 否 | none | 0 | 0.0021 | -12.9 |
-| 35 | sme14 | 94 | S/S | 否 | none | 0 | 0.0561 | +1.7 |
-| 36 | ttf-cation | 88 | 6/10 | 否 | col | 1 | 0.2337 | +10.7 |
-| 37 | ttf-fixed | 88 | 6/10 | 否 | col | 1 | 0.2337 | +10.7 |
-| 38 | ttf-lone-pair | 88 | 6/10 | 否 | col | 1 | — | — |
-| 39 | ttf-lone-pair-release | 88 | 6/10 | 否 | col | 1 | — | — |
-| 40 | ttf-release | 88 | 6/10 | 否 | col | 1 | 0.2337 | +10.7 |
+| 8 | abda-e | 102 | 1/12 | 否 | none | 0 | 0.3908 | +85.3 |
+| 9 | abda-e-big | 148 | 1/12 | 否 | none | 0 | 0.2691 | +96.0 |
+| 10 | abda-z | 102 | 1/12 | 否 | none | 0 | 0.4031 | +66.3 |
+| 11 | az | 92 | S/S | 否 | none | 0 | 0.3806 | +54.1 |
+| 12 | az-13-sme | 100 | S/S | 否 | none | 0 | 0.0010 | -20.5 |
+| 13 | az-47-sme | 100 | S/S | 否 | none | 0 | 0.0574 | -2.8 |
+| 14 | az-57-sme | 100 | S/S | 否 | none | 0 | 0.0016 | -32.2 |
+| 15 | az-sac | 104 | S/S | 否 | none | 0 | 0.0360 | -12.2 |
+| 16 | az-sh | 92 | S/S | 否 | none | 0 | 0.4176 | +74.3 |
+| 17 | az-sme | 100 | S/S | 否 | none | 0 | 0.0807 | -3.5 |
+| 18 | azo-e | 98 | S/S | 否 | none | 0 | 0.1303 | +60.2 |
+| 19 | azo-z | 98 | S/S | 否 | none | 0 | 0.0621 | +58.2 |
+| 20 | b1-anion | 138 | 12/29 | 否 | col | -1 | 7.022e-08 | +334.6 |
+| 21 | b1-neutral | 138 | 12/29 | 否 | none | 0 | 1.821e-04 | +17.5 |
+| 22 | bdt | 86 | S/S | 否 | none | 0 | 0.2789 | +34.5 |
+| 23 | bpy | 94 | N/N | 否 | none | 0 | 0.0012 | -24.7 |
+| 24 | ddt | 106 | S/S | 否 | none | 0 | 6.095e-05 | +17.0 |
+| 25 | dhn-25-sme | 102 | S/S | 否 | none | 0 | 9.395e-04 | -8.8 |
+| 26 | dhn-26-sme | 102 | S/S | 否 | none | 0 | 0.0521 | +3.5 |
+| 27 | di-fcfr | 214 | N/N | 否 | col | 0 | 0.0139 | -119.3 |
+| 28 | di-pcpr | 210 | N/N | 否 | col | 0 | 0.0064 | -119.8 |
+| 29 | et7h-bsm2 | 218 | 135/136 | 否 | none | 0 | 2.875e-05 | +229.1 |
+| 30 | hdt | 94 | S/S | 否 | none | 0 | 0.0016 | +13.6 |
+| 31 | ifs-bs | 152 | 39/41 | 否 | col | 0 | 0.0371 | +6.2 |
+| 32 | ifs-triplet | 152 | 39/41 | 否 | col | 0 | 0.0249 | +27.6 |
+| 33 | ind-25-sme | 99 | S/S | 否 | none | 0 | 0.0038 | +8.6 |
+| 34 | ind-sac | 103 | S/S | 否 | none | 0 | 0.0142 | +4.1 |
+| 35 | ind-sh | 91 | S/S | 否 | none | 0 | 0.3170 | +39.8 |
+| 36 | ind-sme | 99 | S/S | 否 | none | 0 | 0.0512 | +4.3 |
+| 37 | m0-anti | 108 | 2/15 | 否 | none | 0 | 0.0207 | +10.6 |
+| 38 | m0-anti | 108 | 2/15 | 否 | none | 0 | 0.0207 | +10.6 |
+| 39 | m0-syn | 108 | 15/2 | 否 | none | 0 | 0.0408 | +3.1 |
+| 40 | m0-syn | 108 | 15/2 | 否 | none | 0 | 0.0408 | +3.1 |
+| 41 | nap-27-sme | 100 | S/S | 否 | none | 0 | 0.0187 | -2.9 |
+| 42 | nap-sac | 104 | S/S | 否 | none | 0 | 0.0081 | +0.6 |
+| 43 | nap-sh | 92 | S/S | 否 | none | 0 | 0.1903 | +42.1 |
+| 44 | nap-sme | 100 | S/S | 否 | none | 0 | 0.0297 | +2.8 |
+| 45 | o-me-short | 116 | 17/2 | 否 | none | 0 | 0.0282 | +20.6 |
+| 46 | odt | 100 | S/S | 否 | none | 0 | 2.936e-04 | +15.1 |
+| 47 | ppd | 90 | N/N | 否 | none | 0 | 0.0452 | +10.2 |
+| 48 | ppd-pin | 90 | N/N | 是 | none | 0 | 0.0254 | +33.6 |
+| 49 | sme | 94 | S/S | 否 | none | 0 | 0.0564 | +1.5 |
+| 50 | sme-axis | 94 | S/S | 是 | none | 0 | 0.0039 | +2.2 |
+| 51 | sme13 | 94 | S/S | 否 | none | 0 | 0.0021 | -12.9 |
+| 52 | sme14 | 94 | S/S | 否 | none | 0 | 0.0561 | +1.7 |
+| 53 | ttf-cation | 88 | 6/10 | 否 | col | 1 | 0.2337 | +10.7 |
+| 54 | ttf-fixed | 88 | 6/10 | 否 | col | 1 | 0.2337 | +10.7 |
+| 55 | ttf-lone-pair | 88 | 6/10 | 否 | col | 1 | — | — |
+| 56 | ttf-lone-pair-release | 88 | 6/10 | 否 | col | 1 | — | — |
+| 57 | ttf-release | 88 | 6/10 | 否 | col | 1 | 0.2337 | +10.7 |
 
 ## 附录 B 术语表
 

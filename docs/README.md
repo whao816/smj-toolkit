@@ -2,8 +2,10 @@
 
 ## 当前参考
 
+- [项目状态与版本一览（2026-12-11）](status-2026-12-11.md) —— 0.4.3 版本状态、tag/Release 对照（含 v0.4.1 无提交、v0.4.2 半成品）、自 v0.4.0 以来的改动、方法文档重建与已知问题
 - [0.4.3 验证记录](validation-0.4.3.md) —— 发布前置核对（版本/生成物/构建/测试/CI）、功能级证据与未验证边界；本版未新跑集群计算
 - [0.4.3 发布说明](release-0.4.3-notes.md) —— GitHub Release 正文：接触放置默认、电极侧检查、可信度层、升级注意与已知限制
+- [0.4.2 历史 Release 说明（2026-12-11 补建）](release-0.4.2-notes.md) —— tag v0.4.2 指向的 8394146 是不完整快照（plot_te_compare 缺失、PROVENANCE 不一致、CI 红），只作历史锚点、无附件
 - [可信度工程开发计划（2026-12-09）](credibility-devplan-2026-12-09.md) —— 准确/精确/灵敏三轴的术语落地：不确定度预算（Type A/B 分栏）、判据 `margin` 与保护带、蜕变关系 ratchet、基准表双列与置信度分级；五条工作线、里程碑（v0.5.0 / v0.6.0）与对近期计划的调整
 - [0.4.0 验证记录](validation-0.4.0.md) —— ΔSCF 在 gpu1 的真实探针（H₂O₂，作业 26978）与 5.4.2 的 Madelung 口径（Emadel 已进总能）、bpy flat 接触矩阵真实结果与 adatom 中止记录
 - [0.4.0 发布说明](release-0.4.0-notes.md) —— GitHub Release 正文：contacts/ΔSCF 亮点、Madelung 口径修正、实测验证与已知限制
@@ -20,7 +22,7 @@
 - [实验 benchmark 表](benchmark-research-experimental.md) —— 单分子结电导/热电势的实验值、分布与可比性说明
 - [0.2.0 验证记录](validation-0.2.0.md) —— Slurm 三体系真实运行数据
 - [0.2.2rc1 验证记录](validation-0.2.2rc1.md) —— 复核修复后的可验证状态：397 项测试、七项自检、demo 数值基线与产物 sha256
-- [AutoSMJ 自动化流程中的 DFT 方法（v1.2）](AutoSMJ_DFT方法说明_v1.2.md) —— 主链 DFT 设置（FHI-aims 221103 / PBE / light / TS-vdW / scalar ZORA；Aitranss NEGF σ=0.05/0.10 Ha、300 K）与程序实跑过的算例（59 条历史 run + 2026-11-22 新臂）；§10 列出未验证边界
+- [AutoSMJ 自动化流程中的 DFT 方法（v1.2）](AutoSMJ_DFT方法说明_v1.2.md) —— 主链 DFT 设置（FHI-aims 221103 / PBE / light / TS-vdW / scalar ZORA；Aitranss NEGF σ=0.05/0.10 Ha、300 K）与程序实跑过的算例（82 条主链 run；2026-12-11 按当前 runs/ 重建，附录含 57 条完整链与 2026-11-22 新臂）；§10 列出未验证边界
 - [light vs tight 整链输运对照（2026-11-22）](validation-light-vs-tight-2026-11-22.md) —— AZ-dithiol/2CN 四臂整链：tight 相对 light 的 L0/S/ZT 差异；2CN 的 S/ZT 对档位高度敏感（light 档不可定量）
 - [vdW 开关整链输运对照（2026-11-22）](validation-vdw-onoff-2026-11-22.md) —— 只切 TS-vdW 的两臂整链差异；差异来自弛豫几何，方向/幅度体系相关，不可外推
 - [验证数据入库副本](validation-data/README.md) —— 上述两组对照六臂的精简导出（state/run_spec/几何/TE.dat/results.json + MANIFEST sha256；`runs/` 的入库快照，`aims.out` 不入库）

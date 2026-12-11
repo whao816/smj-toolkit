@@ -397,9 +397,9 @@ para_border(p, "bottom", color="1F3864", sz="12", space="1")
 
 meta = [
     ("文档版本", "v1.2"),
-    ("编制日期", "2026-11-22"),
-    ("适用版本", "smj-toolkit 0.2.x（主链 FHI-aims + Aitranss）"),
-    ("证据基线", "docs/validation-0.2.0.md、docs/validation-0.2.2rc1.md、demo/、runs/（59 条历史 run + 2026-11-22 light/tight 四臂 + vdW on/off 两臂）"),
+    ("编制日期", "2026-11-22（2026-12-11 按 runs/ 重建）"),
+    ("适用版本", "smj-toolkit 0.2.x–0.4.x（主链 FHI-aims + Aitranss）"),
+    ("证据基线", "docs/validation-0.2.0.md、docs/validation-0.2.2rc1.md、docs/validation-0.4.0.md、demo/、runs/（82 条主链 run + 2026-11-22 light/tight 四臂 + vdW on/off 两臂；SIESTA 分支 11 条另见专文）"),
 ]
 for k, v in meta:
     p = doc.add_paragraph()
@@ -429,7 +429,7 @@ note_box("摘要", [
     "（H/C/N/S/Au）、Tkatchenko–Scheffler Hirshfeld vdW 与标量 ZORA；几何优化用 BFGS、"
     "力判据 1e-2 eV/Å；输运用 Aitranss NEGF、σ = 0.05/0.10 Ha、300 K。",
     "0.2.0 版本在真实集群上完成了 BDT、AZ、2CN 三套体系的整链验证（86/92/128 原子，301 点），"
-    "runs/ 中另有 40 条历史整链算例（最大 218 原子），2026-11-22 又补了 4 条 light/tight 臂（见 9.6）"
+    "runs/ 中另有 57 条主链整链算例（最大 218 原子；et7h-bs2 的 SCF 记录为 226 原子、末段未收），2026-11-22 又补了 4 条 light/tight 臂（见 9.6）"
     "与 2 条 vdW-off 臂（见 9.7）；所有进入 SCF 的算例均为 PBE。"
     "tight 档位原先只完成分子优化，2026-11-22 补做了 AZ 与 2CN 两条整链输运对照（见 9.6），"
     "但仍只有两个体系、一个能量窗，不构成基组收敛；vdW 开关同样只覆盖这两个体系（见 9.7）；"
@@ -447,7 +447,7 @@ rich("“测试过”的判定：", "在 demo/ 或 runs/ 中留下阶段产物�
      "记为“已尝试/未完成”，不写成“跑过”。")
 rich("依据：", "① src/smj/config.py、src/smj/junction/tcontrol.py 与 control_scf.in/control_relax.in "
      "的默认值；② docs/validation-0.2.0.md 与 docs/validation-0.2.2rc1.md 的验证记录；"
-     "③ runs/ 下 59 条 run 的 state.json、run_spec.json 与各阶段 input_summary.json；"
+     "③ runs/ 下 82 条主链 run（另有 SIESTA 分支 11 条）的 state.json、run_spec.json 与各阶段 input_summary.json；"
      "④ demo/ 下的产物与 Gaussian 日志。")
 rich("术语：", "本文说的“基组”指 FHI-aims 的 species 档位（light/tight）。FHI-aims 用数值原子轨道，"
      "基函数、嵌入势和价电子配置都写在 species 文件里，和 Gaussian 的 6-31G(d) 不是同一套记号；"
@@ -459,8 +459,8 @@ bullet("FHI-aims 221103，PBE（GGA），light species（H/C/N/S/Au），"
        "vdw_correction_hirshfeld（TS），relativistic atomic_zora scalar；"
        "BFGS 力判据 1e-2 eV/Å；Aitranss NEGF，σ = 0.05/0.10 Ha，300 K。",
        lead="生产口径：")
-bullet("0.2.0 真实集群三体系整链（86/92/128 原子，301 点）；runs/ 40/59 条整链完成，"
-       "最大 218 原子；9 条自旋极化、5 条 +1 电荷算例；所有 SCF 均为 PBE；除 2026-11-22 的"
+bullet("0.2.0 真实集群三体系整链（86/92/128 原子，301 点）；runs/ 57/82 条整链完成，"
+       "最大 218 原子（et7h-bs2 的 SCF 记录为 226 原子，末段未收）；10 条自旋极化、5 条 +1 与 1 条 −1 电荷算例；所有 SCF 均为 PBE；除 2026-11-22 的"
        "两条 tight 整链（9.6）外均为 light。",
        lead="已跑的硬证据：")
 bullet("2026-11-22 前 tight 只到 molecule_opt；现已有 AZ/2CN 两条 tight 整链（9.6），但只有两个体系、"
@@ -468,7 +468,7 @@ bullet("2026-11-22 前 tight 只到 molecule_opt；现已有 AZ/2CN 两条 tight
        "没有泛函对比（无 PBE0/HSE/SCAN）；没有 k 点、电极层数或 SOC 对照；FHI-aims 分支不做虚频检查。",
        lead="尚未验证：")
 bullet("PBE/light + TS-vdW + scalar ZORA 的 FHI-aims，配 0.05/0.10 Ha 的 Aitranss NEGF；"
-       "这套组合在 86–218 原子的金结上跑通过；tight 档只在 AZ/2CN 上补了两条对照链。",
+       "这套组合在 86–226 原子的金结上跑通过；tight 档只在 AZ/2CN 上补了两条对照链。",
        lead="一句话：")
 
 # ---------------------------------------------------------------- 3
@@ -576,7 +576,7 @@ table(
         ["接触约束", "pin_contact false；strip_thiol_h null", "主链默认；算例按需显式设置"],
         ["tip 优化", "全原子 BFGS；电极成结后冻结", "relax=false"],
         ["电极", "fcc111.au.clusters.37_atoms；每侧 37 Au；nlayers 3", "库文件建议 3 层"],
-        ["结规模", "86–218 原子（实测）", "见 9.4"],
+        ["结规模", "86–226 原子（实测）", "见 9.4"],
         ["表面原子索引", "每个结 3+3 个", "review 阶段人工复核"],
     ],
     [3.6, 7.2, 5.4],
@@ -726,32 +726,33 @@ body("demo 目录下另有 fullrelax 与 base 两条链，其 molecule_opt 用 G
      "L0=0.000477053、S=+2.80 µV/K。它们不是纯 FHI-aims 分子优化，只作为对照，不进入主链统计。")
 
 doc.add_heading("9.4  runs/ 语料覆盖", level=2)
-body("runs/ 下共 59 条 run（不含 _archive），40 条所有阶段 collected、19 条部分完成。"
-     "覆盖情况如下。")
+body("runs/ 下共 82 条主链 run（不含 _archive、SIESTA 分支 11 条与 2026-11-22 的 light/tight、"
+     "vdW 两组对照），57 条所有阶段 collected、25 条部分完成。覆盖情况如下。")
 caption("表 10  runs/ 语料覆盖矩阵")
 table(
     ["维度", "覆盖情况"],
     [
-        ["run 总数", "59（不含 _archive）；完整 40，部分 19"],
-        ["引擎", "FHI-aims 59/59；Gaussian 仅 demo 的分子优化"],
-        ["泛函", "PBE 59/59；进入 SCF 的 51 条均为 pbe"],
-        ["species", "留下 molecule_opt 摘要的 47 条中：light 44，tight 3（仅 molecule_opt）；另有 2026-11-22 的 2 条 tight 整链（见 9.6）"],
-        ["自旋", "51 条 SCF 摘要：none 42，collinear 9"],
-        ["电荷", "0（多数）；+1（ttf 5 条）"],
-        ["结规模", "86–218 原子"],
+        ["run 总数", "82（主链；不含 _archive、SIESTA 分支与两组对照）；完整 57，部分 25"],
+        ["引擎", "FHI-aims 82/82；Gaussian 仅 demo 的分子优化；SIESTA 分支 11 条见专文"],
+        ["泛函", "PBE 82/82；进入 SCF 的 69 条均为 pbe"],
+        ["species", "留下 molecule_opt 摘要的 68 条中：light 62，tight 3（仅 molecule_opt），genecp 3（p-ben-cuii 的 Gaussian 对照）；另有 2026-11-22 的 2 条 tight 整链（见 9.6）"],
+        ["自旋", "69 条 SCF 摘要：none 59，collinear 10"],
+        ["电荷", "0（63 条）；+1（ttf 5 条）；−1（b1-anion 1 条）"],
+        ["结规模", "86–226 原子"],
         ["锚定", "S–Au 多数；N–Au（bpy、ppd、di-fcfr/di-pcpr）；按 Au 索引（ttf、ifs、et7h）"],
         ["能量窗", "绝对 Ha 301 点（验证体系）与 eV 相对 E_F（默认窗口）两套"],
-        ["最大体系", "218 原子（et7h-bsm2）；214（di-fcfr）；210（di-pcpr）"],
+        ["最大体系", "226 原子（et7h-bs2）；218（et7h-bsm2）；214（di-fcfr）；210（di-pcpr）"],
     ],
     [3.4, 12.8],
     font=8.5,
     aligns=["left", "left"],
     first_col_bold=True,
 )
-body("部分完成的 19 条分四类：44dpa 的 8 条参数扫描（d225–d285、tw15–tw90）；bdt 的 3 条几何/网格对照"
-     "（bdt-dense、bdt-anchor24、bdt-anchor24-dense）；a2-z-pinned、et7h-bs2 各 1 条；"
-     "compare-2026-11-15 的 6 条 light/tight 对照。")
-body("完整链的 40 条见附录 A；其中 ttf-lone-pair 与 ttf-lone-pair-release 状态完整但 junction_analyze "
+body("部分完成的 25 条分五类：44dpa 的 8 条参数扫描（d225–d285、tw15–tw90）；bdt 的 3 条几何/网格对照"
+     "（bdt-dense、bdt-anchor24、bdt-anchor24-dense）；compare-2026-11-15 的 6 条 light/tight 对照；"
+     "a2-z-pinned、et7h-bs2 各 1 条；其余 6 条为 2026-11-22 之后新增（m0-syn-sw、nap-sh-thermal、"
+     "odt-thermal-d9、p-ben-cuii 的 3 条）。")
+body("完整链的 57 条见附录 A；其中 ttf-lone-pair 与 ttf-lone-pair-release 状态完整但 junction_analyze "
      "没有数值结果，附录中以“—”标出。")
 
 doc.add_heading("9.5  非默认参数的实际使用", level=2)
@@ -924,7 +925,7 @@ bullet("气相；没有溶剂或环境模型。", lead="环境：")
 bullet("37 Au/侧、3 层；没有 55 原子电极或 4/5 层的收敛研究。", lead="电极：")
 bullet("FHI-aims 分支不做虚频；只有 Gaussian demo 有 freq。", lead="频率：")
 bullet("44dpa 距离/扭转扫描与 bdt-anchor24 都只完成部分阶段，未形成完整曲线。", lead="接触扫描：")
-bullet("最大 218 原子；更大体系未测。", lead="体系规模：")
+bullet("最大 218 原子（完整链；et7h-bs2 的 SCF 记录 226 原子但末段未收）；更大体系未测。", lead="体系规模：")
 body("如果要把这套方法写进论文或审稿回复，建议至少补第三/第四个体系的 tight 整链与 vdW 开关、一组 PBE0 单点，"
      "以及 4/5 层电极对照。以上是建议，仓库中没有这些算例，本报告不把它们当作已跑结果。")
 
@@ -959,12 +960,12 @@ body("核查顺序：state.json（阶段是否 collected）→ 各阶段 input_s
 # ---------------------------------------------------------------- appendix A
 p = doc.add_paragraph()
 p.add_run().add_break(WD_BREAK.PAGE)
-doc.add_heading("附录 A  40 条整链完成 run 清单", level=1)
+doc.add_heading("附录 A  57 条整链完成 run 清单", level=1)
 body("数据来自 runs/<组>/<run>/ 下的 state.json、run_spec.json、aims_scf/input_summary.json 与 "
      "junction_analyze/results.json。run id 即末级目录名；锚定为左/右锚定原子（S/N 或 Au 索引）；"
      "pin 为接触是否钉扎；col = collinear；L0 单位 G0；S 单位 µV/K；“—”表示状态完整但无结果数值。"
-     "本表是 2026-11-22 之前的 40 条历史整链，不含当日新增的 light/tight 四臂（见 9.6）"
-     "与 vdW on/off 两臂（见 9.7）。")
+     "本表按 2026-12-11 重建时的 runs/ 全量生成（57 条主链完整链），不含当日新增的 light/tight 四臂"
+     "（见 9.6）、vdW on/off 两臂（见 9.7）与 SIESTA 分支 11 条（见 validation-siesta 专文）。")
 
 # gather data
 root = Path("runs")
@@ -974,6 +975,8 @@ for st in root.rglob("state.json"):
         continue
     d = json.loads(st.read_text(encoding="utf-8"))
     stages = d.get("stages", {})
+    if any("siesta" in name for name in stages):
+        continue
     if not stages or not all(v.get("status") == "collected" for v in stages.values()):
         continue
     rd = st.parent
