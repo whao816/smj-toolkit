@@ -4,6 +4,7 @@
 
 | 版本                    | 日期         | 主题          |
 | --------------------- | ---------- | ----------- |
+| 0.4.3                 | 2026-12-11 | 接触放置与可信度   |
 | 0.4.2                 | 2026-12-09 | 可信度强化       |
 | 0.4.1                 | 2026-12-08 | 工程化强化       |
 | 0.4.0                 | 2026-11-30 | SIESTA 扩展   |
@@ -17,6 +18,18 @@
 | 0.1.2 / 0.1.1 / 0.1.0 | 2026-11-11 | 起步          |
 
 ## 逐版要点
+
+### 0.4.3 — 2026-12-11｜接触放置与可信度
+
+- `electrode.tip_direction` 默认改为 `open_face`（按锚开口面逐锚放置，判不出回退
+  `axis`），新增 `sandwich`；同侧/异面与构象翻转由 `aims_tip_relax.collect` 记录。
+- `smj review` 新增 `electrode_same_side` / `electrode_two_sides`（按电极团簇质心
+  的 z 位移判方位，不用质心夹角）与 `review.require_two_sides` 闸门。
+- 可信度层 C0–C10：`smj analyze --fermi-sensitivity`、`smj budget`（A 类 RSS 与
+  B 类单边带两栏、永不合并）、报告 §0.3、判据 `margin`/`nearest_flip`、蜕变关系、
+  `smj benchmark` 双列锚点、`confidence` 三层；`JUDGMENT_SCHEMA` 升 `smj.judgment.v3`。
+- 文档生成器：`tip_direction` 合法取值由 `TIP_DIRECTIONS` 常量生成；必填标注按
+  `nargs` 语义判，3.10–3.14 生成同一份 `reference.md`。
 
 ### 0.4.2 — 2026-12-09｜判定可信度
 
