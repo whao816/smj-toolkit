@@ -7,7 +7,7 @@
 > 本项目的**强项是精密度**（哈希链、协议快照、fail-closed、demo 基线、跨内核对账），
 > **弱项不是准确性本身，而是准确性还没有被命名成一个可以报的数**。
 >
-> 基线：`master` @ 0.4.2（`JUDGMENT_SCHEMA = smj.judgment.v2`）。
+> 基线：`main` @ 0.4.2（`JUDGMENT_SCHEMA = smj.judgment.v2`）。
 > 估算口径与 [dev-plan-near-term.md](dev-plan-near-term.md) 一致（人日按 2026-11 发布节奏折算）。
 
 ---

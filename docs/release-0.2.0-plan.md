@@ -39,7 +39,7 @@
 2. 构建：`python scripts/build_wheel.py --check --sdist`；记录 wheel/sdist 大小与 sha256。
 3. 复验：解包 wheel → `smj verify`；`pip install --root`；WSL 3.14 venv 从 dist 安装 → verify/init/plan；`pip check`。
 4. `RELEASING.md`：bump → pytest → build → verify → commit → tag → push → CI 绿 → GitHub Release（twine 步骤标注为"仅上 PyPI 时"）。
-5. tag `v0.2.0`（annotated）→ push `master` + tags → CI 绿 → Release 附件上传 wheel/sdist。
+5. tag `v0.2.0`（annotated）→ push `main` + tags → CI 绿 → Release 附件上传 wheel/sdist。
 
 ## 5. 风险与回滚
 

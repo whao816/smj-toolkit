@@ -73,7 +73,7 @@ python -m pip install dist/smj_toolkit-<ver>.tar.gz
 git add -A
 git commit -m "release: <ver>"
 git tag -a v<ver> -m "smj-toolkit <ver>"
-git push origin master --tags      # 在用户终端执行
+git push origin main --tags        # 在用户终端执行
 ```
 
 推送后确认 GitHub Actions `ci.yml` 全绿（pytest 3.10–3.14 × Ubuntu、3.12–3.14 × Windows、
@@ -102,5 +102,5 @@ python -m twine upload dist/smj_toolkit-<ver>-py3-none-any.whl dist/smj_toolkit-
 
 - 在 README 更新「已验证体系」链接与安装示例版本号（若示例里写死了版本）。
 - 记录发布产物 sha256（`Get-FileHash` / `sha256sum`）到本文件或 CHANGELOG。
-- 下一个版本的开发线：从 `master` 开 `feature/*` 分支；默认行为变更写进 CHANGELOG 的
+- 下一个版本的开发线：从 `main` 开 `feature/*` 分支；默认行为变更写进 CHANGELOG 的
   “默认行为（可能影响既有配置）”小节。
