@@ -4,6 +4,16 @@
 
 ## 未发布
 
+### 文档生成器补齐 tip_direction 的合法取值（2026-12-11）
+
+- `scripts/gen_docs.py` 的默认值表现在把 `electrode.tip_direction` 渲染成
+  `open_face（可选 axis / lone_pair / sandwich）`：取值来自 `src/smj/config.py`
+  新增的 `TIP_DIRECTIONS` 常量，`load_config` 的校验与文档生成共用同一份，
+  以后加可选值只改常量，文档自动跟上。
+- 为什么：`docs/reference.md` 该行曾被手工补注释、与生成器输出不一致，`main`
+  上 `test_reference_md_matches_code` 一直红（1430 passed / 1 failed），所有
+  pytest 矩阵作业被它拖红。改由生成器产出处同样文本后，注释信息保留、闸门恢复。
+
 ### tip 贴装方向：open_face 成为默认（2026-12-10）
 
 - 新默认 `electrode.tip_direction: open_face`：逐锚把 tip 放在锚原子烷基取代基

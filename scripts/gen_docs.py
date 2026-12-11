@@ -121,7 +121,11 @@ def render_cli() -> list[str]:
 
 
 def render_defaults() -> list[str]:
-    from smj.config import RunConfig
+    from smj.config import TIP_DIRECTIONS, RunConfig
+
+    #: 有取值约束的字段：默认值后面补合法取值。取值直接复用 load_config 的元组，
+    #: 不在这里另抄一份，免得代码加了可选值、文档还停在旧的。
+    field_choices = {"electrode.tip_direction": TIP_DIRECTIONS}
 
     rows: list[tuple[str, str]] = []
 
@@ -142,7 +146,13 @@ def render_defaults() -> list[str]:
                     value = "<?>"
             else:
                 value = None
-            rows.append((name, _fmt(value)))
+            text = _fmt(value)
+            choices = field_choices.get(name)
+            if choices:
+                others = [choice for choice in choices if choice != value]
+                if others:
+                    text += "（可选 %s）" % " / ".join(others)
+            rows.append((name, text))
 
     walk(RunConfig, "")
     return ["## 2. 配置默认值（``RunConfig``）", "",

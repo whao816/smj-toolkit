@@ -174,6 +174,11 @@ class MoleculeConfig:
             self.fixed_spin_moment = not self.broken_symmetry
 
 
+#: ``electrode.tip_direction`` 的合法取值。校验（load_config）与文档生成
+#: （scripts/gen_docs.py）共用这一份，避免两处各写一遍后漂移。
+TIP_DIRECTIONS = ("open_face", "axis", "lone_pair", "sandwich")
+
+
 @dataclass
 class ElectrodeConfig:
     """电极 / 结几何参数（electrode_build 与 aims_tip_relax、aitranss_te 共用）。"""
@@ -851,7 +856,7 @@ def _parse_electrode(data: Mapping[str, Any], warnings: list[str]) -> ElectrodeC
         anchor_au_s_target=target,
         pin_contact=_as_bool(data.get("pin_contact", False), "electrode.pin_contact"),
         tip_direction=_as_choice(data.get("tip_direction", "open_face"),
-                                 ("open_face", "axis", "lone_pair", "sandwich"), "electrode.tip_direction"),
+                                 TIP_DIRECTIONS, "electrode.tip_direction"),
         strip_thiol_h=(None if data.get("strip_thiol_h") is None
                        else _as_bool(data.get("strip_thiol_h"), "electrode.strip_thiol_h")),
         vdw=_as_bool(data.get("vdw", True), "electrode.vdw"),
