@@ -264,6 +264,14 @@
 | `smj contacts compare` | `paths`（必填） | scan.json 或 run 目录 |
 | `smj contacts compare` | `--out` | 把 markdown 表写到文件（默认打印到 stdout） |
 | `smj contacts compare` | `--json-out` | 把对照结果写到 JSON |
+| `smj electrode-compare` | `-q`, `--quiet` | 不打印进度信息 |
+| `smj electrode-compare` | `--json` | 以 JSON 输出结果 |
+| `smj electrode-compare` | `--debug` | 出错时打印完整 traceback |
+| `smj electrode-compare` | `finite`（必填） | 有限簇电极 run 目录或 junction_analyze/results.json |
+| `smj electrode-compare` | `semi`（必填） | 半无限电极 run 目录或 junction_analyze/results.json |
+| `smj electrode-compare` | `--out` | 把 markdown 表写到文件（默认打印到 stdout） |
+| `smj electrode-compare` | `--json-out` | 把比较结果写到 JSON |
+| `smj electrode-compare` | `--strict` | 仅在“仅定性”时返回非零退出码 |
 
 ## 2. 配置默认值（``RunConfig``）
 

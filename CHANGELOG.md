@@ -2,6 +2,30 @@
 
 本项目遵循语义化版本（0.x 阶段：次版本可含不兼容变更；rc 视为发布候选）。
 
+## 未发布（0.5.0-dev，2026-12-12）
+
+**主题**：P0（先优化、不推倒）。判据类型校准、有限簇 vs 半无限对比脚本、
+报告 §0.3 接线与验证边界表。**不改变生产计算的默认参数**（`pin_contact: false`、
+`tip_direction: open_face`、`anchor_au_s_target: null` 均未动）。
+
+### 新增 `smj electrode-compare`（P1-1，2026-12-12）
+
+- 只读对比一个有限簇 run（AIMS）与一个半无限 run（TranSIESTA）：
+  - 协议表：背板、输入几何 sha256、锚定、电极表示、能量窗、温度、色散、
+    泛函/基组、横向 k 网格、接触几何、`protocol_sha256`；
+  - 数值表：E_F 处 `G/G0 = T(E_F)`、`G (S)`、半无限/有限簇比值与 `dex` 差；
+  - 口径警告：背板/几何/锚定/电极表示/能量窗/温度/色散/k 网格/接触任一不同
+    即逐条列出；另有“离散共振 vs 连续态不可逐点比”与 TranSIESTA 色散未验证
+    的固定声明。
+- `comparison_class`：背板、几何 sha256 或锚定不同 → `qualitative_only`，
+  结论固定为“仅定性”，不改变任何 run 的判定；`--strict` 在仅定性时退出 1。
+  `--out`/`--json-out` 可落 markdown/JSON。
+- 实跑（`runs/bpy/bpy` vs `runs/siesta-flat-pair/bpy-k5`）：
+  `G/G0 = 1.15916e-3` vs `2.2288e-3`，比值 1.923×（+0.284 dex）。两 run 电极
+  表示、能量窗不同，只能回答“半无限化是否改变数量级”，**不是实验对照**。
+- 测试 `tests/test_electrode_compare.py`（6 条）：目录/裸 results.json 两种
+  输入、跨背板降级、同方法可比、几何不一致降级、渲染、CLI 落盘 + `--strict`。
+
 ## 0.4.3 (2026-12-11)
 
 **发布摘要**：接触放置默认改为按锚开口面（`tip_direction: open_face`，**行为

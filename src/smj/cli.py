@@ -848,6 +848,36 @@ def cmd_siesta_kconv(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_electrode_compare(args: argparse.Namespace) -> int:
+    """有限簇 vs 半无限：只读对比 E_F 处 G/G0 与协议口径。"""
+    from .electrode_compare import compare, render_markdown
+
+    try:
+        payload = compare(args.finite, args.semi)
+    except (OSError, ValueError) as exc:
+        print("错误: %s" % exc, file=sys.stderr)
+        return EXIT_FAILED
+    markdown = render_markdown(payload)
+    if args.out:
+        target = Path(args.out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(markdown, encoding="utf-8", newline="\n")
+        print("已写 %s" % target)
+    if args.json_out:
+        target = Path(args.json_out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(_jsonable(payload), ensure_ascii=False, indent=2) + "\n",
+                          encoding="utf-8", newline="\n")
+        print("已写 %s" % target)
+    if args.json:
+        _emit_json(payload)
+    elif not args.out:
+        print(markdown)
+    if args.strict and payload["comparison_class"] != "same_method":
+        return EXIT_FAILED
+    return EXIT_OK
+
+
 def cmd_contacts_plan(args: argparse.Namespace) -> int:
     """接触矩阵：只写计划，不提交任何作业。"""
     from .siesta.contacts import (build_contact_plan, parse_heights, parse_motifs,
@@ -2464,6 +2494,27 @@ def build_parser() -> argparse.ArgumentParser:
     contact_compare.add_argument("--json-out", metavar="FILE", default=None,
                                  help="把对照结果写到 JSON")
     contact_compare.set_defaults(handler=cmd_contacts_compare)
+
+    electrode_compare = subparsers.add_parser(
+        "electrode-compare",
+        help="有限簇 vs 半无限电极：只读对比 G/G0 与协议",
+        description=("读两个 run 的 run_spec.json + junction_analyze/results.json，"
+                     "比较 E_F 处 G/G0（=T(E_F)）与协议字段。背板/电极表示不同"
+                     "时结论自动降为“仅定性”，不给实验对照结论，也不改判定。"))
+    _add_common(electrode_compare, with_config=False)
+    electrode_compare.add_argument(
+        "finite", metavar="FINITE",
+        help="有限簇电极 run 目录或 junction_analyze/results.json")
+    electrode_compare.add_argument(
+        "semi", metavar="SEMI",
+        help="半无限电极 run 目录或 junction_analyze/results.json")
+    electrode_compare.add_argument("--out", metavar="FILE", default=None,
+                                   help="把 markdown 表写到文件（默认打印到 stdout）")
+    electrode_compare.add_argument("--json-out", metavar="FILE", default=None,
+                                   help="把比较结果写到 JSON")
+    electrode_compare.add_argument("--strict", action="store_true",
+                                   help="仅在“仅定性”时返回非零退出码")
+    electrode_compare.set_defaults(handler=cmd_electrode_compare)
 
     return parser
 

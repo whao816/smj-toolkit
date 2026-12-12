@@ -38,6 +38,7 @@ EXPECTED_COMMANDS = {
     "benchmark",
     "conformers",
     "contacts",
+    "electrode-compare",
     "ensemble",
     "init",
     "lead-fc",

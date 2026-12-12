@@ -362,6 +362,7 @@ cluster:
 | `smj status` | 读 `state.json`，打印阶段/状态/job id/远端目录/耗时/备注 | 终端表格（`--json` 机器可读） |
 | `smj report` | 由 run 目录生成 `manifest.json` + `report.md`（9 节：概览/判定/结构复核/阶段状态/输入摘要/资源/输运/失败原因/产物清单）；缺 `TE.dat` 时物理判定为「无法判定」而非通过 | 报告文件；默认跳过已存在文件，`--force` 重写，`--no-checks` 不算判定，`--strict` 在判定失败/阻断时退出 1 |
 | `smj siesta-kconv` | 比较两个已采集 SIESTA run 在 E_F 处的 $G/G_0$，判断横向 $k$ 点相对变化是否在容差内 | markdown 表或 `--json`；`--json-out kconv.json` 供 report/review 升级物理判定 |
+| `smj electrode-compare` | 有限簇（AIMS）vs 半无限（TranSIESTA）只读对比：协议字段 + E_F 处 $G/G_0$；背板/几何/锚定不一致时结论固定为“仅定性”，`--strict` 此时退出 1 | markdown 表或 `--json`；`--json-out` 写完整比较结果 |
 | `smj analyze` | 对 `aitranss_te/TE.dat` 做 Landauer 分析（`log10_G_over_G0_like`、`S_uV_per_K`、`k_e_pW_per_K`、`ZT_electronic`），写 `analysis.json`；`--plot` 按统一版式出图 | `analysis.json`（含 `independent` 复核结果） |
 | `smj plot` | 按**统一版式**画 T(E)（四边框/刻度朝内/E_F 虚线/log 纵轴/固定配色，见 `docs/plot_style.md`）；可叠加多条，`--layout panels` 每 run 一个 panel | `T_E.png` + `T_E.pdf`（600 dpi） |
 | `smj pdos` | 分组 PDOS：读 `mos.aims`（开壳层 α/β 通道）与 `basis-indices.out`，按 `--groups molecule=1-20,left=21-52` 投影；权重按每态 Σc² 归一；`--plot` 出上下两栏共享 x 轴的图 | 终端摘要或 `-o` 写 `smj.pdos.v1` JSON；缺完整本征向量时显式失败（`--fetch` 按清单整取） |
