@@ -130,6 +130,37 @@ def test_screening_text_keeps_small_deviations_visible():
     assert "6.10e-04" in text
 
 
+def test_report_embeds_two_column_uncertainty_budget(workdir):
+    """P0-3：TranSIESTA 报告也读 junction_analyze/uncertainty.json，且沿用两栏口径。"""
+    cfg, _ = completed(workdir)
+    payload = {
+        "schema": "smj.uncertainty.v1",
+        "baseline": {"log10_G_over_G0": -0.889, "G_over_G0": 0.129},
+        "type_a": {"u_combined": 0.02,
+                   "terms": [{"name": "fermi_alignment", "status": "assessed",
+                              "method": "sensitivity_transfer", "u": 0.02}]},
+        "type_b": {"terms": [{"name": "basis_set", "status": "assessed",
+                              "band": {"low": -0.003, "high": 0.011}}]},
+        "protocol": {"consistent": True},
+        "warnings": [],
+    }
+    dump(cfg.run_dir / "junction_analyze" / "uncertainty.json", payload)
+    data = generate_report(cfg, include_checks=True)
+    assert data["manifest"]["uncertainty"]["type_a"]["u_combined"] == 0.02
+    assert "## 0.3 不确定度" in data["report"]
+    assert "### A 类（可 RSS）" in data["report"]
+    assert "### B 类（单边带，只并列）" in data["report"]
+    assert "两栏不合并" in data["report"]
+
+
+def test_siesta_report_declares_missing_uncertainty_budget(workdir):
+    cfg, _ = completed(workdir)
+    data = generate_report(cfg, include_checks=True)
+    assert data["manifest"]["uncertainty"] is None
+    assert "未做预算" in data["report"]
+    assert "不等于「不确定度为 0」" in data["report"]
+
+
 def test_report_rediscovers_collected_dscf_without_extra_flag(workdir):
     """可选阶段标记丢失时（旧 state.json / 别的命令覆盖），report 仍要看到
     已采集的 molecule_dscf，否则 manifest.dscf 恒为 null、ΔSCF 小节消失。"""

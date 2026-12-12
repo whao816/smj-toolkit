@@ -4,6 +4,7 @@
 
 | 版本                    | 日期         | 主题          |
 | --------------------- | ---------- | ----------- |
+| 0.5.0-dev（未发布）        | 2026-12-12 | 验证边界与判据诚实化 |
 | 0.4.3                 | 2026-12-11 | 接触放置与可信度   |
 | 0.4.2                 | 2026-12-09 | 可信度强化       |
 | 0.4.1                 | 2026-12-08 | 工程化强化       |
@@ -18,6 +19,20 @@
 | 0.1.2 / 0.1.1 / 0.1.0 | 2026-11-11 | 起步          |
 
 ## 逐版要点
+
+### 未发布（0.5.0-dev）— 2026-12-12｜验证边界与判据诚实化
+
+- P1-1：新增 `smj electrode-compare FINITE SEMI`（只读），对比有限簇与半无限
+  电极的协议与 E_F 处 G/G0；背板/几何/锚定不一致时自动降为“仅定性”，`--strict`
+  在仅定性时退出码 1。首个对照：bpy 同一几何 1.159e-3 → 2.229e-3（+0.284 dex）。
+- P0-2：`te_thermal_window_coverage`、`te_fermi_quadrature`、`k_e_zt_order` 由
+  physical 改归 **engineering**（数值约定/非负一致性，无可引 DOI，不编造来源）；
+  `KNOWN_GAPS` 清零（24 条判据：physical 11、engineering 13）。历史 run 的
+  `physics_verdict` 重渲染时不再把这三条计入物理失败；未过仍按 missing 归约
+  inconclusive，不写成否证 H0。
+- P0-3：§0.3 不确定度渲染抽到 `smj.uncertainty_report`，TranSIESTA 报告同样输出
+  A/B 两栏；缺 `uncertainty.json` 时显式写“未做预算”。`docs/verified-systems.md`
+  新增“有限簇 vs 半无限”与“验证边界”表。
 
 ### 0.4.3 — 2026-12-11｜接触放置与可信度
 

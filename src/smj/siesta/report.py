@@ -5,6 +5,7 @@ from pathlib import Path
 
 from ..errors import StageError
 from ..state import RunLayout, now_iso
+from ..uncertainty_report import load_uncertainty, render_uncertainty_section
 from . import get_stage
 from .io import read_json
 from .workflow import check_outputs, stage_protocol
@@ -110,7 +111,7 @@ def manifest(run_dir, state, config, rid, spec, run_spec, provenance, include_ch
                                                 "first_incomplete": next(iter(issues), None)},
             "stages": audit["stages"], "stage_issues": issues, "contacts": audit["contacts"],
             "scf": audit["scf"], "transport": audit["transport"], "dscf": audit["dscf"],
-            "kconv": audit["kconv"],
+            "kconv": audit["kconv"], "uncertainty": load_uncertainty(run_dir),
             "warnings": warnings, "verdict": verdict if include_checks else None}
 
 
@@ -135,8 +136,16 @@ def _screening_text(screening):
 
 def render(data):
     lines = [f"# {data['run_id']} 零偏压电子输运报告", "",
-             "计算路线为 SIESTA → TranSIESTA → TBtrans。", "",
-             "## 阶段与采集证据", "", "| 阶段 | 状态 | 作业号 | 复核 |", "|---|---|---|---|"]
+             "计算路线为 SIESTA → TranSIESTA → TBtrans。", ""]
+    uncertainty = data.get("uncertainty")
+    if isinstance(uncertainty, dict):
+        render_uncertainty_section(lines, uncertainty)
+    elif "uncertainty" in data:
+        lines.extend(["## 0.3 不确定度", "",
+                      "> 未做预算：run 目录下没有 `junction_analyze/uncertainty.json`。"
+                      "先跑 `smj budget <run>`；在此之前 A/B 两栏都是空的，"
+                      "不等于「不确定度为 0」。", ""])
+    lines.extend(["## 阶段与采集证据", "", "| 阶段 | 状态 | 作业号 | 复核 |", "|---|---|---|---|"])
     for name, entry in data["stages"].items():
         issue = data["stage_issues"].get(name, "已核对")
         lines.append(f"| {name} | {entry['status']} | {entry['job_id'] or '—'} | {issue} |")

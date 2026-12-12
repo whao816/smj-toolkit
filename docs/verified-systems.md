@@ -46,3 +46,17 @@ G/G0（= T(E_F)），由 `smj electrode-compare` 只读生成：
 接触几何记录、泛函/基组字段两侧不齐，且电极表示本身不同。工具因此把结论固定为
 **仅定性**：这个比值只能回答“半无限化是否改变数量级”，不能当作实验对照，也不改变
 任何 run 的判定。`runs/` 不入库，复现需各自本地 run 目录。
+
+## 验证边界（0.4.3 / 0.5.0-dev）
+
+| 能力 | 已验证到什么程度 | 明确未验证 / 不可外推 |
+|---|---|---|
+| AIMS 电子输运（G、S、k_e、ZT） | BDT/AZ/2CN 三套全链 + 判据；G 与实验差 14–25×，归因指向接触耦合/共振权重而非 E_F 对齐 | 单接触几何；37 Au/侧团簇；kT 仅电子项；开壳层 SOC/Kondo 未校准 |
+| TranSIESTA 零偏压 G | bpy、ppd 两套 5×5 数值可重复；ppd 的 3×3→5×5 相对变化 −0.73% | bpy 横向 k 未收敛（+22.9%/+5.6%）；FDF 未启用色散；接触仅 flat；物理判定全部 inconclusive |
+| 横向 k 收敛 | 只对 ppd 成立（容差 1%） | 不能外推到 bpy 或其它电极尺寸/元素 |
+| 热导（声子） | AIMS 路线有 thermal 阶段与判据；ZT 的电子项与 G_ph 分属不同器件口径 | TranSIESTA 路线没有热导阶段；`thermal.zt.available=false` 时不得报总 ZT |
+| 不确定度 §0.3 | AIMS 与 TranSIESTA 报告都已接线；缺 `uncertainty.json` 时显式写“未做预算” | 现有验证 run 都没有 uncertainty.json；A 类的 `k_points`、SIESTA 的 `siesta_quadrature` 仍是 not_assessed |
+| 判据“无源缺口” | 2026-12-12 起清零：三条数值约定（`te_thermal_window_coverage`、`te_fermi_quadrature`、`k_e_zt_order`）改归 engineering | 它们不再计入 physical 失败；未来找到一手 DOI 才可重新升为 physical |
+
+**总口径**：本仓所有 `passed` 都是“协议内机械判据通过”，不是实验有效性证据；
+`inconclusive` 不得包装成 `passed`。未验证的边界必须在报告与论文里同时出现。

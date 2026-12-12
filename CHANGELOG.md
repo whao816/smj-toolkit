@@ -42,6 +42,19 @@
 - 测试 `tests/test_electrode_compare.py`（6 条）：目录/裸 results.json 两种
   输入、跨背板降级、同方法可比、几何不一致降级、渲染、CLI 落盘 + `--strict`。
 
+### 报告 §0.3 接线到 TranSIESTA + 验证边界表（P0-3，2026-12-12）
+
+- 不确定度渲染从 `report.py` 抽到 `src/smj/uncertainty_report.py`
+  （`load_uncertainty` / `render_uncertainty_section`），`report.py` 与
+  `siesta/report.py` 共用；AIMS 报告行为不变（19 条既有测试全过）。
+- `smj siesta-report` 现在把 `junction_analyze/uncertainty.json` 收进
+  manifest 的 `uncertainty`，并嵌 §0.3；文件缺失时显式写“未做预算，不等于
+  不确定度为 0”，不再静默省略。
+- `docs/verified-systems.md` 新增“有限簇 vs 半无限”与“验证边界（0.4.3 /
+  0.5.0-dev）”：BDT 与实验的 14–25× 偏差归因于接触耦合（C0 已排除 E_F 对齐
+  能覆盖），TranSIESTA bpy 的 k 点未收敛、ppd 收敛（−0.73%），热导阶段尚未
+  接入 TranSIESTA；明确“`passed` 是协议机械判定，不是实验证明”。
+
 ## 0.4.3 (2026-12-11)
 
 **发布摘要**：接触放置默认改为按锚开口面（`tip_direction: open_face`，**行为
