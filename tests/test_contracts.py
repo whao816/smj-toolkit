@@ -176,7 +176,7 @@ def test_criteria_registry_shape():
     names = [c["name"] for c in CRITERIA]
     assert len(names) == len(set(names))
     physical = [c for c in CRITERIA if c["kind"] == "physical"]
-    assert len(physical) == 14
+    assert len(physical) == 11
     for criterion in CRITERIA:
         for key in ("name", "kind", "gate", "implemented", "note", "emitter"):
             assert key in criterion, (criterion.get("name"), key)
@@ -205,13 +205,10 @@ def test_every_criterion_has_an_emitter():
 
 
 def test_known_gaps_are_registered_and_ratchet_shrinks_only():
+    """2026-12-12 清零：三条数值约定改归 engineering，缺口列表不再有豁免项。"""
+    assert KNOWN_GAPS == frozenset()
+    # 这条测试仍是闸门：任何新的无源 physical 判据都会让 test_physical_* 失败。
     assert KNOWN_GAPS <= set(PHYSICAL_NAMES)
-    # 已知缺口只许关掉，不许新增；这条测试就是"新增必须先解释"的闸门。
-    assert KNOWN_GAPS == {
-        "k_e_zt_order",
-        "te_fermi_quadrature",
-        "te_thermal_window_coverage",
-    }
 
 
 def test_physical_criteria_have_sources_or_are_known_gaps():

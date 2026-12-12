@@ -411,9 +411,9 @@
 
 ## 4. 判据注册表（``smj.junction.criteria``）
 
-`gate=error` 判失败，`gate=warn` 只给提示；`emitter` 说明该判据由谁发射：`run_criteria`（`evaluate_run_criteria`）、`validate`（`validate_junction_run` / 声子检查）、`stage_collect`（阶段 collect 闸门）、`manual`（需人工判读）；`KNOWN_GAPS` 里的条目已注册但缺标定来源：
+`gate=error` 判失败，`gate=warn` 只给提示；`emitter` 说明该判据由谁发射：`run_criteria`（`evaluate_run_criteria`）、`validate`（`validate_junction_run` / 声子检查）、`stage_collect`（阶段 collect 闸门）、`manual`（需人工判读）；`KNOWN_GAPS`（无标定来源、暂列豁免的 physical 判据；2026-12-12 已清零，新增无源 physical 即 lint 失败）：
 
-k_e_zt_order, te_fermi_quadrature, te_thermal_window_coverage
+—（无）
 
 | 判据 | 类别 | gate | 发射器 | 已实现 | 来源 DOI | 说明 |
 |---|---|---|---|---|---|---|
@@ -427,9 +427,9 @@ k_e_zt_order, te_fermi_quadrature, te_thermal_window_coverage
 | `g_in_theory_band` | physical | warn | run_criteria | 是 | 10.1016/j.chemphys.2005.05.032 | **派生包络**(非原文区间): 0.1 G0 的 1/3-4 倍 = [0.033, 0.4]; 原文同时承认 BDT 理论电导比实验高 2-3 个数量级, 故只检验"是否落在 DFT-NEGF 理论族内", 不复现实验。2026-11-15: 因派生故 gate 由 error 降为 warn(派生量不足以否证 H0) |
 | `seebeck_sign` | physical | error | run_criteria | 是 | 10.1126/science.1137149 | Reddy 2007 +8.7+-2.1 与 Lee 2014 +7.4+-0.5 同号为正 -> 铁律判据 |
 | `te_window_covers_efermi` | physical | error | run_criteria | 是 | — | 2026-11-20 复核 P1-2: TE.dat 的 E-E_F 必须跨 0(min<=0<=max)。整窗落在 E_F 一侧时费米窗权重全在同一侧, L0/L1/L2 不是 E_F 处展开, S 无物理意义 -> failed |
-| `te_thermal_window_coverage` | physical | error | run_criteria | 是 | — | 2026-11-20 复审 P1-1: 窗口跨 0 还不够 —— 覆盖权重 f(E_min)-f(E_max) 也必须 ≥0.95(≈ E_F ±3.66 kBT)。窄窗(实测 [-0.025,+0.001] eV, 覆盖 0.234)下截窗积分仍给出数, 但 G 被低估(~4x)、S 的符号可被端点带偏; 这是数值约定而非物理常数, 故登记在 KNOWN_GAPS; 未过按"证据不足"(missing)归约 inconclusive, 不写成否证 H0 |
-| `te_fermi_quadrature` | physical | error | run_criteria | 是 | — | 2026-11-21 复审 R1: 覆盖判据只看端点, 与网格密度无关。E_F 附近网格不足以分辨费米窗时, 梯形求积把权重积分低估(实测 12 点/0.2 eV 步长: 比值 0.577、一阶矩 -1.96 kBT), 常数谱也报出 S=+169 uV/K。要求 权重积分/精确覆盖 >=0.95 且 \|一阶矩\| <=0.25 kBT; 这是数值约定而非物理常数, 故登记在 KNOWN_GAPS; 未过按"证据不足"(missing)归约 inconclusive, 不写成否证 H0 |
-| `k_e_zt_order` | physical | warn | run_criteria | 是 | — | 2026-11-20 复核 R12: 评估器确实会 emit 该判据(κe≥0 与 ZT 量级常识), 原元数据写 implemented=False 与行为不符, 已改正; 正式文献来源待补, 仍列在 KNOWN_GAPS 里(ratchet 只许减不许增) |
+| `te_thermal_window_coverage` | engineering | error | run_criteria | 是 | — | 2026-11-20 复审 P1-1: 窗口跨 0 还不够 —— 覆盖权重 f(E_min)-f(E_max) 也必须 ≥0.95(≈ E_F ±3.66 kBT)。窄窗(实测 [-0.025,+0.001] eV, 覆盖 0.234)下截窗积分仍给出数, 但 G 被低估(~4x)、S 的符号可被端点带偏; 这是数值约定而非物理常数。2026-12-12: 按 fix-plan-2026-11-20-r2 的先例改为 engineering(免源、不编 DOI); 未过仍按"证据不足"(missing)归约 inconclusive, 不写成否证 H0 |
+| `te_fermi_quadrature` | engineering | error | run_criteria | 是 | — | 2026-11-21 复审 R1: 覆盖判据只看端点, 与网格密度无关。E_F 附近网格不足以分辨费米窗时, 梯形求积把权重积分低估(实测 12 点/0.2 eV 步长: 比值 0.577、一阶矩 -1.96 kBT), 常数谱也报出 S=+169 uV/K。要求 权重积分/精确覆盖 >=0.95 且 \|一阶矩\| <=0.25 kBT; 这是数值约定而非物理常数。2026-12-12: 按 fix-plan-2026-11-20-r2 的先例改为 engineering(免源、不编 DOI); 未过仍按"证据不足"(missing)归约 inconclusive, 不写成否证 H0 |
+| `k_e_zt_order` | engineering | warn | run_criteria | 是 | — | 2026-11-20 复核 R12: 评估器确实会 emit 该判据(κe≥0 与 ZT 量级常识), 原元数据写 implemented=False 与行为不符, 已改正。κe≥0、ZT≥0 是热力学/输运量的非负一致性约定, 没有可引的一手实验; 2026-12-12 改为 engineering, 不再列 KNOWN_GAPS(不把量纲自洽写成物理闸门) |
 | `spin_channel_consistency` | engineering | error | run_criteria | 是 | — | 2026-11-21 批 B (S2): results.json 的 spin 块必须与总输运口径自洽 —— g_over_g0_total == 0.5*(L0α+L0β)（相对 1e-9），且 S_total == (L0α·Sα+L0β·Sβ)/(L0α+L0β)（相对 1e-6）。不自洽说明分通道积分与总口径脱节，或 results.json 被改坏；这是程序语义(engineering)，说明"分通道数不可信"，不构成对 H0 的否证 |
 | `ph_transmission_present` | engineering | error | validate | 是 | — | thermal.json 及其 spectrum 段存在且可解析(程序语义); 缺失时其余九条无法评估, 不得判 passed。刻意不含 te 字样 |
 | `ph_relax_converged` | engineering | error | validate | 是 | — | 力常数精度的上游闸门: thermal_relax 的 max\|F\| <= 1e-2 eV/A, 且 control.in 里 sc_accuracy_forces 已显式设置。几何没收敛时后面 6N 个位移全部白算, 不能用 scf_converged 顶替(后者只管 SCF 残差) |

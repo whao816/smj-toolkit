@@ -4,8 +4,10 @@
 1. **每条 physical 判据必须带 source{doi, locator}** —— 无源判据不得作闸门;
 2. **engineering 判据**(程序语义, 如左右电极不相交)不要求文献源, 但须标 kind。
 
-P1-5 的强制由 lint_registry() + tests/test_smj_automation.py 的 ratchet 用例实现:
-新增无源判据即失败; 已登记的缺口(见 KNOWN_GAPS)数量固定, 只能减少不能增加。
+P1-5 的强制由 lint_registry() + tests/test_contracts.py 的 ratchet 用例实现:
+新增无源判据即失败。2026-12-12 起 KNOWN_GAPS 清零: 原先登记的三条数值约定
+(te_thermal_window_coverage / te_fermi_quadrature / k_e_zt_order)按
+docs/fix-plan-2026-11-20-r2.md 的先例改登记为 engineering, 不再冒充物理闸门。
 
 判据数值来源(均已回读原文核验, 见 docs/criteria-source-research.md §2):
 - Au-S 带 2.40-2.44 A: Jackson 2009 摘要 `S-Au = 2.42+-0.02 A`(Au(111)(sqrt3xsqrt3)R30-CH3S
@@ -55,8 +57,9 @@ PH_IMAGINARY_TOL_CM1 = -10.0
 AU_S_BOND_BAND = (2.40, 2.44)
 
 # 费米窗覆盖门限 f(E_min)-f(E_max)。0.95 ≈ E_F ± 3.66 kBT（300 K 时 ±0.095 eV）。
-# 这是**数值约定**（截窗积分的有代表性程度），不是文献物理常数 —— 也因此该判据
-# 在 KNOWN_GAPS 里登记为"无一手源"。取 0.95 而不是 0.99 的理由: 现有 52 份 run
+# 这是**数值约定**（截窗积分的有代表性程度），不是文献物理常数。2026-12-12 按
+# fix-plan-2026-11-20-r2 的先例改归 engineering（不编 DOI，也不再把协议问题写成
+# 物理否证）。取 0.95 而不是 0.99 的理由: 现有 52 份 run
 # 全部 >=0.9999（2026-11-20 实测），0.95 只拦截真正的窄窗，且 ±3.66 kBT 已覆盖
 # 费米窗 99% 以上的权重。
 MIN_THERMAL_COVERAGE = 0.95
@@ -153,30 +156,33 @@ CRITERIA = [
      'note': '2026-11-20 复核 P1-2: TE.dat 的 E-E_F 必须跨 0(min<=0<=max)。整窗落在 E_F '
              '一侧时费米窗权重全在同一侧, L0/L1/L2 不是 E_F 处展开, S 无物理意义 -> failed'},
 
-    {'emitter': 'run_criteria', 'name': 'te_thermal_window_coverage', 'kind': 'physical', 'gate': 'error', 'implemented': True,
+    {'emitter': 'run_criteria', 'name': 'te_thermal_window_coverage', 'kind': 'engineering', 'gate': 'error', 'implemented': True,
      'band': [MIN_THERMAL_COVERAGE, 1.0],
      'margin': {'mode': 'above', 'bound': float(MIN_THERMAL_COVERAGE), 'unit': 'fraction'},
      'source': None,
      'note': '2026-11-20 复审 P1-1: 窗口跨 0 还不够 —— 覆盖权重 f(E_min)-f(E_max) 也必须 ≥0.95'
              '(≈ E_F ±3.66 kBT)。窄窗(实测 [-0.025,+0.001] eV, 覆盖 0.234)下截窗积分仍给出数, '
-             '但 G 被低估(~4x)、S 的符号可被端点带偏; 这是数值约定而非物理常数, 故登记在 '
-             'KNOWN_GAPS; 未过按"证据不足"(missing)归约 inconclusive, 不写成否证 H0'},
+             '但 G 被低估(~4x)、S 的符号可被端点带偏; 这是数值约定而非物理常数。'
+             '2026-12-12: 按 fix-plan-2026-11-20-r2 的先例改为 engineering(免源、不编 DOI); '
+             '未过仍按"证据不足"(missing)归约 inconclusive, 不写成否证 H0'},
 
-    {'emitter': 'run_criteria', 'name': 'te_fermi_quadrature', 'kind': 'physical', 'gate': 'error', 'implemented': True,
+    {'emitter': 'run_criteria', 'name': 'te_fermi_quadrature', 'kind': 'engineering', 'gate': 'error', 'implemented': True,
      'band': [MIN_QUADRATURE_RATIO, 1.05],
      'margin': {'mode': 'inside', 'bounds': [float(MIN_QUADRATURE_RATIO), 1.05], 'unit': 'ratio'},
      'source': None,
      'note': '2026-11-21 复审 R1: 覆盖判据只看端点, 与网格密度无关。E_F 附近网格不足以'
              '分辨费米窗时, 梯形求积把权重积分低估(实测 12 点/0.2 eV 步长: 比值 0.577、'
              '一阶矩 -1.96 kBT), 常数谱也报出 S=+169 uV/K。要求 权重积分/精确覆盖 >=0.95 '
-             '且 |一阶矩| <=0.25 kBT; 这是数值约定而非物理常数, 故登记在 KNOWN_GAPS; '
-             '未过按"证据不足"(missing)归约 inconclusive, 不写成否证 H0'},
+             '且 |一阶矩| <=0.25 kBT; 这是数值约定而非物理常数。'
+             '2026-12-12: 按 fix-plan-2026-11-20-r2 的先例改为 engineering(免源、不编 DOI); '
+             '未过仍按"证据不足"(missing)归约 inconclusive, 不写成否证 H0'},
 
-    {'emitter': 'run_criteria', 'name': 'k_e_zt_order', 'kind': 'physical', 'gate': 'warn', 'implemented': True,
+    {'emitter': 'run_criteria', 'name': 'k_e_zt_order', 'kind': 'engineering', 'gate': 'warn', 'implemented': True,
      'band': None, 'source': None,
      'note': '2026-11-20 复核 R12: 评估器确实会 emit 该判据(κe≥0 与 ZT 量级常识), '
-             '原元数据写 implemented=False 与行为不符, 已改正; 正式文献来源待补, '
-             '仍列在 KNOWN_GAPS 里(ratchet 只许减不许增)'},
+             '原元数据写 implemented=False 与行为不符, 已改正。κe≥0、ZT≥0 是热力学/'
+             '输运量的非负一致性约定, 没有可引的一手实验; 2026-12-12 改为 engineering, '
+             '不再列 KNOWN_GAPS(不把量纲自洽写成物理闸门)'},
 
     {'emitter': 'run_criteria', 'name': 'spin_channel_consistency', 'kind': 'engineering', 'gate': 'error',
      'implemented': True, 'band': None, 'source': None,
@@ -265,8 +271,9 @@ CRITERIA = [
              '真正的收敛控制量是 eta 而不是步长'},
 ]
 
-# 已登记缺口(ratchtet): 只允许这些无源/未实现的 physical 判据存在, 新增即 lint 失败
-KNOWN_GAPS = frozenset({'k_e_zt_order', 'te_thermal_window_coverage', 'te_fermi_quadrature'})
+# 已登记缺口(ratchet): 只允许这些无源/未实现的 physical 判据存在, 新增即 lint 失败。
+# 2026-12-12 清零: 三条数值约定已改归 engineering; 今后 physical 无源即失败。
+KNOWN_GAPS = frozenset()
 
 # ---------------------------------------------------------------------------
 # A (2026-10-24, 用户拍板"窄口径"): 判据**适用域**。

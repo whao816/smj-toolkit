@@ -221,8 +221,9 @@ def render_criteria() -> list[str]:
              "`emitter` 说明该判据由谁发射：`run_criteria`（`evaluate_run_criteria`）、"
              "`validate`（`validate_junction_run` / 声子检查）、"
              "`stage_collect`（阶段 collect 闸门）、`manual`（需人工判读）；"
-             "`KNOWN_GAPS` 里的条目已注册但缺标定来源：", "",
-             _cell(", ".join(sorted(KNOWN_GAPS)) or "—"), "",
+             "`KNOWN_GAPS`（无标定来源、暂列豁免的 physical 判据；2026-12-12 已清零，"
+             "新增无源 physical 即 lint 失败）：", "",
+             _cell(", ".join(sorted(KNOWN_GAPS)) or "—（无）"), "",
              *_table(["判据", "类别", "gate", "发射器", "已实现", "来源 DOI", "说明"], rows)]
     return lines
 

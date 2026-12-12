@@ -8,6 +8,22 @@
 报告 §0.3 接线与验证边界表。**不改变生产计算的默认参数**（`pin_contact: false`、
 `tip_direction: open_face`、`anchor_au_s_target: null` 均未动）。
 
+### 判据类型校准：`KNOWN_GAPS` 清零（2026-12-12）
+
+- `te_thermal_window_coverage`、`te_fermi_quadrature`、`k_e_zt_order` 由
+  `physical` 改为 `engineering`：三条约束的是窗口覆盖率（0.95）、Fermi 窗口
+  求积（[0.95, 1.05]、一阶矩 ≤ 0.25 kBT）与 κe/ZT 非负一致性，**没有可引的
+  一手文献源**。此前挂在 `KNOWN_GAPS` 里冒充物理判据，报告会把“协议/数值约定
+  未过关”读成“物理被否证”。
+- 依据 `docs/fix-plan-2026-11-20-r2.md` 的先例：engineering 免源、不编 DOI；
+  登记表 24 条 = physical 11 + engineering 13。`KNOWN_GAPS` 现为
+  `frozenset()`，`lint_registry()` 对任何新增无源 physical 直接失败。
+- `tests/test_contracts.py` 的 ratchet 用例改为断言空集；`docs/reference.md`
+  由生成器重出（`KNOWN_GAPS` 显示“—（无）”）。历史 run 里这三条 check 的
+  `kind` 是旧的 `physical`，属冻结记录，不回写。
+- 行为边界：这三条仍以 `gate=error/warn` 参与 `physics_verdict`；改的是
+  **计数口径**（物理闸门数 14→11），不是“以后不查窗口/求积了”。
+
 ### 新增 `smj electrode-compare`（P1-1，2026-12-12）
 
 - 只读对比一个有限簇 run（AIMS）与一个半无限 run（TranSIESTA）：

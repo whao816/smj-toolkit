@@ -793,13 +793,15 @@ thermal:
 
 注册表字段：`name`、`kind`（`physical`/`engineering`）、`gate`（`error` 硬闸门 / `warn` 软闸门）、`band`（期望区间）、`source`（DOI）、`note`、`applies_to`（族闸门）、`emitter`（谁发射：`run_criteria` / `validate` / `stage_collect` / `manual`）。**未登记判据按 `warn` 处理**（不放过，但也不硬杀）；`lint_registry` 强制 `emitter` 必填且取值合法。
 
+**2026-12-12 类型校准**：3 条没有一手文献源的数值口径（`te_thermal_window_coverage` / `te_fermi_quadrature` / `k_e_zt_order`）由 `physical` 改为 `engineering`——它们约束的是窗口覆盖率、求积精度与量纲自洽，不是可引用的物理律；`KNOWN_GAPS` 随之清零。现 24 条 = **physical 11 + engineering 13**；物理归约（`physics_verdict`）与报告统计分别计数，不得混同。
+
 **实际发射点（别把注册表当成 24 条都会出现）**：`run_criteria` 9 条由 `evaluate_run_criteria` 发射（`te_present` 仅缺件/不可解析、`te_window_covers_efermi`、`te_thermal_window_coverage`、`te_fermi_quadrature`、`t_ef_resonance_attribution`、`g_in_theory_band`、`seebeck_sign`、`k_e_zt_order`、`spin_channel_consistency`）；`validate` 13 条（`gaussian_no_imaginary` 由 `validate.py:199-202` 按虚频数、`scf_converged` 按 `aims.out` 的 SCF 失败标记显式发射、`au_s_bond` 在 `validate_junction_geometry` 里按 2.40–2.44 Å 带发射、声子 10 条由 `phonon/checks.py`）；`stage_collect` 1 条（`electrodes_disjoint` 由 `aitranss_te` prepare 的 `self_energy.py` 分区校验硬拒）；`manual` 1 条（`grid_independence`，需人工判读）。报告 0.1 节单列「需人工评估」「由阶段闸门把关（不产生 check 行）」与「本次未自动判定」，覆盖情况写进 `manifest.json` 的 `criteria_coverage`（含 `gate_checked`）。
 
 **电子输运（14 条）**
 
 | 判据 | 闸门 | 条件/带 | 依据 |
 |------|------|---------|------|
-| `gaussian_no_imaginary` | physical / error | 无虚频（低频噪声阈值无一手源，见 `KNOWN_GAPS`） | THY（Thygesen 2005，doi 10.1016/j.chemphys.2005.05.032） |
+| `gaussian_no_imaginary` | physical / error | 无虚频（−10 cm⁻¹ 低频阈值为工程容限，非文献带） | THY（Thygesen 2005，doi 10.1016/j.chemphys.2005.05.032） |
 | `scf_converged` | eng / error | SCF 收敛 | — |
 | `te_present` | eng / error | **只看 `TE.dat` 存在且可解析**（缺失/解析失败记 `missing`，归约 `inconclusive`；`te.out` 不参与本判据） | — |
 | `grid_independence` | physical / warn | 抽稀后 L0/L1/L2 相对变化 ≤ 1%（实测 ≤0.09%） | THY（Thygesen 2005 §V.2 口径） |
@@ -809,9 +811,9 @@ thermal:
 | `g_in_theory_band` | physical / warn | 0.03–0.4 G0 | 派生包络 |
 | `seebeck_sign` | physical / error | 符号与 HOMO/LUMO 归因一致 | Reddy 2007 |
 | `te_window_covers_efermi` | physical / error | 能量窗跨 E_F | — |
-| `te_thermal_window_coverage` | physical / error | ≥ 0.95 | 热展宽覆盖 |
-| `te_fermi_quadrature` | physical / error | [0.95, 1.05]，一阶矩 ≤ 0.25 kBT | Fermi 窗口数值积分 |
-| `k_e_zt_order` | physical / warn | κe ≥ 0 且 ZT ≥ 0（量级常识） | **无正式文献源**，列在 `KNOWN_GAPS` |
+| `te_thermal_window_coverage` | eng / error | ≥ 0.95 | 热展宽覆盖（工程容限） |
+| `te_fermi_quadrature` | eng / error | [0.95, 1.05]，一阶矩 ≤ 0.25 kBT | Fermi 窗口数值求积（工程容限） |
+| `k_e_zt_order` | eng / warn | κe ≥ 0 且 ZT ≥ 0（量纲自洽） | 非负一致性约定，无一手实验源；2026-12-12 改归 engineering |
 | `spin_channel_consistency` | eng / error | 两通道一致（开壳） | 自旋通道 |
 
 **声子热导（10 条）**
