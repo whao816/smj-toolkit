@@ -31,6 +31,50 @@ def atoms(d):
     return [Atom(el, *xyz) for el, xyz in zip(d["elements"], d["positions"])]
 
 
+@pytest.mark.parametrize("target", [7, 9, 10, 11, 15])
+@pytest.mark.parametrize("motif", ["top", "pyramid"])
+def test_resize_only_far_planes(target, motif):
+    from smj.siesta.thickness import resize_device
+    cfg = protocol(motif, "top")
+    cfg["electrode"].update(principal_layers=6, slab_layers=8)
+    lead, source = junction(cfg)
+    # A non-ideal surface atom and a shifted molecule must survive verbatim.
+    source["positions"][64][2] += .068
+    source["positions"][source["mapping"]["original_to_device"]["3"]-1][1] += .041
+    saved = json.dumps(source)
+    d, change = resize_device(source, lead, target)
+    assert json.dumps(source) == saved
+    assert change["source_layers"] == 8 and change["target_layers"] == target
+    assert len(d["positions"]) == len(source["positions"]) + 18*(target-8)
+    assert not d["movable_ids"]
+    assert sorted(d["fixed_ids"]) == list(range(1, len(d["positions"])+1))
+    assert inspect_device(d, lead, atoms(d), d["cell"])["passed"]
+    delta = (target-8)*9
+    assert d["mapping"]["original_to_device"] == {
+        k: v+delta for k,v in source["mapping"]["original_to_device"].items()}
+    assert d["mapping"]["removed_h_ids"] == [1,5]
+    for side in ("left","right"):
+        assert len(d["contacts"][side]["layer_ids"]) == target
+        for key in ("surface_ids","tip_ids"):
+            assert d["contacts"][side][key] == [v+delta for v in source["contacts"][side][key]]
+    old = np.array(source["positions"])[63:-63]
+    new = np.array(d["positions"])[63+delta:-63-delta]
+    np.testing.assert_allclose(new-new[0], old-old[0], atol=1.e-11, rtol=0)
+    if target == 7:
+        assert np.linalg.norm(d["cell"][2][:2]) == pytest.approx(4.08/np.sqrt(6))
+
+
+def test_resize_rejects_cut_into_relaxed_layers_and_nonbulk_blocks():
+    from smj.siesta.thickness import resize_device
+    lead, src = junction(protocol())
+    for target in (3, 0, True, 4.5, 5):
+        with pytest.raises(ValueError):
+            resize_device(src, lead, target)
+    src["positions"][27][0] += .12  # would enter the electrode matching block
+    with pytest.raises(ValueError, match="bulk|electrode"):
+        resize_device(src, lead, 4)
+
+
 def test_bulk_lead_and_closed_boundaries():
     cfg = protocol()
     lead, d = junction(cfg)

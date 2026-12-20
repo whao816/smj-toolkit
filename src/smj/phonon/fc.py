@@ -328,19 +328,42 @@ def load_lead_fc(path) -> LeadFC:
     if not root.exists():
         raise FileNotFoundError("找不到 lead 力常数元数据: %s" % root)
     payload = json.loads(root.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("lead 力常数元数据应为对象")
+    name = payload.get("force_constants_file", "lead_fc.npy")
+    if (not isinstance(name, str) or not name.endswith(".npy")
+            or any(c in name for c in "/\\:") or (root.parent / name).is_symlink()):
+        raise ValueError("lead 力常数数组须为同目录内的 .npy 普通文件")
+    npy = root.parent / name
+    if not npy.is_file():
+        raise FileNotFoundError("找不到 lead 力常数数组: %s" % npy)
+    if payload.get("schema") != "smj.lead_fc.v1" or payload.get("units") != "eV/Ang^2":
+        raise ValueError("lead 力常数要求 smj.lead_fc.v1 和 eV/Ang^2")
     for key in ("element", "a_lattice_A", "n_atoms_per_layer", "layers",
                 "in_plane", "fc_cutoff_A", "force_constants_file", "sha256"):
         if key not in payload:
             raise ValueError("lead 力常数元数据缺少字段 %r: %s" % (key, root))
-    npy = root.parent / payload["force_constants_file"]
-    if not npy.exists():
-        raise FileNotFoundError("找不到 lead 力常数数组: %s" % npy)
+    plane = payload["in_plane"]
+    if (not isinstance(plane, list) or len(plane) != 2
+            or any(type(v) is not int or v < 1 for v in
+                   (*plane, payload["n_atoms_per_layer"], payload["layers"]))
+            or not isinstance(payload["element"], str) or not payload["element"].strip()
+            or any(type(v) not in (int, float) or not np.isfinite(float(v)) or v <= 0
+                   for v in (payload["a_lattice_A"], payload["fc_cutoff_A"]))
+            or not isinstance(payload["sha256"], str)):
+        raise ValueError("lead 力常数的元素、几何参数、层数或摘要字段无效")
     actual = _sha256_file(npy)
     if actual != payload["sha256"]:
         raise ValueError(
             "lead 力常数 sha256 不符: 元数据 %s,实测 %s (%s)"
             % (payload["sha256"][:16], actual[:16], npy))
-    array = np.load(npy)
+    with npy.open("rb") as stream:
+        if stream.read(6) != b"\x93NUMPY":
+            raise ValueError("lead 力常数不是 NPY 数组")
+        stream.seek(0)
+        array = np.load(stream, allow_pickle=False)
+    if array.dtype.kind not in "fiu":
+        raise ValueError("lead 力常数须为实数数组")
     n = int(payload["n_atoms_per_layer"]) * int(payload["layers"])
     if array.shape != (3 * n, 3 * n):
         raise ValueError("lead 力常数形状应为 (%d, %d),得到 %r"

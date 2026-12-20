@@ -3,7 +3,7 @@
 只读两个已收齐的 run，输出三样东西：
 
 * 协议对照表：背板、输入几何、锚定、电极表示、能量窗、温度、色散、接触；
-* 数值表：E_F 处的 G/G0（即 Landauer 的 T(E_F)）及其比值；
+* 数值表：积分电导 G(T)/G0 及其比值，另列 T(E_F)；
 * 口径警告：哪些差异使比值只能定性。
 
 它不重算输运，也不把跨背板的比值当作实验验证；物理判定仍以各 run 自己的
@@ -153,6 +153,22 @@ def _contact_text(results: dict[str, Any]) -> str | None:
     return " → ".join(pieces) if pieces else None
 
 
+def _fermi_value(run_dir, backend):
+    from .analysis import transport_rows
+    try:
+        _, rows = transport_rows(run_dir, backend)
+    except FileNotFoundError:
+        return None, None
+    for i, (_, energy, value) in enumerate(rows):
+        if abs(energy) <= 1e-12:
+            return value, "sampled"
+        if energy > 0 and i:
+            _, previous, left = rows[i - 1]
+            if previous < 0:
+                return left - previous * (value - left) / (energy - previous), "linear interpolation"
+    return None, None
+
+
 def load_run(path: str | Path) -> dict[str, Any]:
     """读取一个 run 的协议与 E_F 处输运量；缺 results.json 时报错。"""
     source = _results_path(path)
@@ -171,6 +187,7 @@ def load_run(path: str | Path) -> dict[str, Any]:
     if conductance is None:
         raise ValueError("%s is missing G_over_G0/L0" % source)
     conductance = float(conductance)
+    transmission, method = _fermi_value(run_dir, backend)
 
     config = spec.get("config", {})
     transport = config.get("transport", {})
@@ -191,8 +208,8 @@ def load_run(path: str | Path) -> dict[str, Any]:
         "anchors": " / ".join(str(a) if a is not None else "—" for a in anchors),
         "electrode": _electrode_text(backend=backend, spec=spec),
         "energy_window": _window_text(transport, backend),
-        "temperature_K": transport.get("temperature"),
-        "vdw": electrode.get("vdw"),
+        "temperature_K": data.get("temperature_K", transport.get("temperature")),
+        "vdw": None if backend == "transiesta" else electrode.get("vdw"),
         "functional": (config.get("molecule", {}) or {}).get("opt_functional")
         if backend != "transiesta" else None,
         "basis": (config.get("molecule", {}) or {}).get("opt_basis")
@@ -211,7 +228,8 @@ def load_run(path: str | Path) -> dict[str, Any]:
         "protocol": protocol,
         "results": {
             "G_over_G0": conductance,
-            "transmission_at_fermi": conductance,
+            "transmission_at_fermi": transmission,
+            "ef_evaluation": method,
             "G_S": conductance * G0_S,
             "fermi_eV": _fermi_ev(data),
             "S_uV_per_K": data.get("S_uV_per_K"),
@@ -268,7 +286,7 @@ def _comparison_class(finite: dict[str, Any], semi: dict[str, Any]) -> str:
     """背板/几何/锚定任一不同，就只能定性。"""
     if finite["backend"] != semi["backend"]:
         return "qualitative_only"
-    for key in ("molecule_sha256", "anchors"):
+    for key in ("molecule_sha256", "anchors", "temperature_K"):
         if _matches(key, finite["protocol"][key], semi["protocol"][key]) is False:
             return "qualitative_only"
     return "same_method"
@@ -313,12 +331,13 @@ def compare(finite: str | Path | dict[str, Any],
             "ratio_semi_over_finite": ratio,
             "delta_dex": delta_dex,
         },
-        "transmission_at_fermi": {"finite": g_f, "semi": g_s},
+        "transmission_at_fermi": {"finite": left["results"]["transmission_at_fermi"],
+                                  "semi": right["results"]["transmission_at_fermi"]},
     }
 
     caveats.append(
         "有限簇的离散共振与半无限的连续态不应逐点比较；只把 E_F 附近的积分量"
-        "（G/G0 = T(E_F)）当作数量级检查。")
+        "G(T)/G0 当作数量级检查。T(E_F) 取自原谱，双自旋通道按 G0 取平均。")
     if right["backend"] == "transiesta":
         caveats.append(
             "TranSIESTA 路线是否启用色散需查 FDF；本工具只读配置，不验证实现。")
@@ -362,10 +381,16 @@ def render_markdown(payload: dict[str, Any]) -> str:
     g = payload["quantities"]["G_over_G0"]
     ratio = g["ratio_semi_over_finite"]
     delta = g["delta_dex"]
-    lines.append("| G/G0 = T(E_F) | %.6g | %.6g | %s | %s |" % (
+    lines.append("| G(T)/G0 | %.6g | %.6g | %s | %s |" % (
         g["finite"], g["semi"],
         "%.4g×" % ratio if ratio is not None else "—",
         "%+.3f" % delta if delta is not None else "—"))
+    def point(run):
+        values = run["results"]
+        t = values["transmission_at_fermi"]
+        return "—" if t is None else "%.6g (%s)" % (t, values["ef_evaluation"])
+
+    lines.append("| T(E_F) | %s | %s | — | — |" % (point(finite), point(semi)))
     lines.append("| G (S) | %.6g | %.6g | — | — |" % (
         finite["results"]["G_S"], semi["results"]["G_S"]))
     lines.append("| 物理判定 | %s | %s | — | — |" % (

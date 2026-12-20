@@ -1,0 +1,10 @@
+schema: smj.poses-input.v1
+electrode_geometry: geometry.in
+electrode_metadata: electrode_metadata.json
+molecule: molecule.xyz
+side: left
+anchor_index: 1
+poses:
+  - {site: "atop:7", distance_A: 2.43, tilt_deg: 0, azimuth_deg: 0}
+  - {site: "bridge:7-8", distance_A: 2.00, tilt_deg: 10, azimuth_deg: 60}
+  - {site: "hollow:7-8-9", distance_A: 1.82, tilt_deg: 12, azimuth_deg: 120}

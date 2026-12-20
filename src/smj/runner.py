@@ -23,7 +23,7 @@ from .config import RunConfig
 from .context import StageContext
 from .engines import engine_for_config
 from .errors import ActiveJobError, SmjError, StageError, SubmitUncertain
-from .provenance import (MAX_HASH_BYTES, ensure_run_spec, hash_stage_inputs,
+from .provenance import (MAX_HASH_BYTES, RUN_SPEC_FILE, ensure_run_spec, hash_stage_inputs,
                          hash_stage_outputs)
 from .remote import (
     SMJ_SCRIPT_ARGS,
@@ -33,7 +33,7 @@ from .remote import (
     stage_script as default_stage_script,
 )
 from .state import (
-    DONE_STATUSES,
+    DONE_STATUSES, STAGE_ORDER, StageState,
     RunLayout,
     RunState,
     normalize_stage,
@@ -209,18 +209,85 @@ class StageRunner:
         except Exception as exc:  # noqa: BLE001 - 注入的假 getter 可能抛别的
             raise SmjError("取阶段 %r 失败: %s" % (name, exc)) from exc
 
-    def _invalidate_siesta_children(self, name):
-        from .state import StageState
+    def _affected(self, name):
+        """Check for active jobs before changing either the run spec or state."""
         affected = {name}
         for child in self.state.order:
-            if affected.intersection(self.get_stage(child).depends):
+            if self.state.backend == "transiesta":
+                parents = self.get_stage(child).depends
+            else:
+                index = STAGE_ORDER.index(child)
+                parents = STAGE_ORDER[index - 1:index] if index else ()
+                if self.state.stage(child).extra.get("external_input"):
+                    continue
+            if affected.intersection(parents):
                 affected.add(child)
         for child in affected:
+            # Explicit --force retains its AIMS semantics for the target only.
+            if child == name and self.state.backend != "transiesta":
+                continue
             if self.state.status(child) in ("submitted", "waiting", "submit_unknown"):
                 raise ActiveJobError(f"{child}: 作业仍活跃，请先核对调度状态")
-        for child in affected:
-            self.state.stages[child] = StageState()
-        self._save()
+        return affected
+
+    def _external_input(self, key):
+        override = {"aims_tip_relax": "geometry", "electrode_build": "geometry",
+                    "aims_scf": "geometry", "aitranss_te": "scf_dir",
+                    "junction_analyze": "te"}.get(key)
+        path = self.context.override_path(override) if override else None
+        if path is not None and not path.resolve().is_relative_to(self.run_dir):
+            return str(path.resolve())
+        return None
+
+    def _aims_protocol(self, key):
+        from .provenance import canonical_json, protocol_components, sha256_text
+        parts = protocol_components(self.config)
+        if key == "junction_analyze" and self._external_input(key):
+            parts = {"transport": {"temperature": self.config.transport.temperature},
+                     "spin": self.config.molecule.multiplicity}
+        if key == "molecule_opt":
+            parts.pop("electrode")
+            if self.overrides.get("xyz"):
+                from .provenance import sha256_file
+                parts["molecule"]["xyz_sha256"] = sha256_file(self.context.molecule_xyz())
+        if key != "junction_analyze":
+            parts["transport"].pop("temperature", None)
+        if key not in ("junction_analyze", "aitranss_te"):
+            for field in ("energy_window", "energy_window_unit", "ener", "estep", "eend"):
+                parts["transport"].pop(field, None)
+        return sha256_text(canonical_json(parts))
+
+    def _check_aims(self, key):
+        from .provenance import protocol_sha256, sha256_file
+        record = self.state.stage(key)
+        digest = record.extra.get("aims_protocol")
+        expected = digest or record.protocol_sha256
+        actual = self._aims_protocol(key) if digest else protocol_sha256(self.config)
+        if expected != actual:
+            raise StageError(f"{key}: 阶段协议变更或缺失，不能跳过")
+        directory = self.layout.stage_dir(key)
+        if key == "junction_analyze" and self.context.override_path("out"):
+            directory = self.context.override_path("out")
+        if self._external_input(key) != record.extra.get("external_input"):
+            raise StageError(f"{key}: 外部输入来源改变")
+        limit = self.config.provenance.max_hash_bytes
+        primary = {"molecule_opt": "opt.xyz", "aims_tip_relax": "geometry.in.next_step",
+                   "electrode_build": "geometry.in", "aims_scf": "aims.out",
+                   "aitranss_te": "TE.dat", "junction_analyze": "results.json"}
+        if primary[key] not in record.outputs_sha256:
+            raise StageError(f"{key}: 缺少产物哈希，不能跳过")
+        if record.parent_stage and record.parent_fingerprint and not self._external_input(key):
+            parent = self.state.stage(record.parent_stage)
+            if parent.status == "collected" and record.parent_fingerprint not in parent.outputs_sha256.values():
+                raise StageError(f"{key}: 父几何摘要不匹配")
+        for file, expected in record.outputs_sha256.items():
+            if sha256_file(directory / file, max_bytes=limit) != expected:
+                raise StageError(f"{key}: {file} 产物缺失或改变")
+        for file in record.extra.get("inputs", []):
+            path = Path(file)
+            expected = record.inputs_sha256.get(path.name)
+            if not expected or sha256_file(path, max_bytes=limit) != expected:
+                raise StageError(f"{key}: {path.name} 输入缺失或改变")
 
     def _ensure_transport(self) -> Transport:
         if self.transport is None:
@@ -311,17 +378,29 @@ class StageRunner:
                 raise StageError(
                     "阶段 %s 已完成（status=%s）；重跑请加 --force" % (key, status))
 
-        siesta_record = {}
+        affected = self._affected(key)
+        # Reject absent prerequisites before binding a new run to a missing input.
+        # An existing run still goes through the normal immutable-spec checks.
+        validate = getattr(stage, "validate_initial_inputs", None)
+        if validate is not None and not (self.run_dir / RUN_SPEC_FILE).exists():
+            validate(self.context)
+
+        stage_record = {}
         if self.state.backend == "transiesta":
             from .siesta.workflow import parents, stage_protocol
-            siesta_record = {"siesta_protocol": stage_protocol(self.config, key),
+            stage_record = {"siesta_protocol": stage_protocol(self.config, key),
                              "siesta_parents": parents(self.context, stage)}
+
+        if self.state.backend != "transiesta" and key in STAGE_ORDER:
+            stage_record = {"aims_protocol": self._aims_protocol(key),
+                             "external_input": self._external_input(key)}
 
         # 2026-11 P0-1：run 级配置快照先落盘，再开始产生任何阶段输入。
         # 配置漂移默认在这里拒绝；--force 才重绑（旧快照留 run_spec.previous.json）。
         spec = ensure_run_spec(self.config, self.run_dir, force=force)
-        if siesta_record:
-            self._invalidate_siesta_children(key)
+        for child in affected:
+            self.state.stages[child] = StageState()
+        self._save()
 
         if getattr(self.config.run, "clean", False):
             self._clean_stage_dir(key)
@@ -379,7 +458,7 @@ class StageRunner:
             outputs_sha256={},
             parent_stage=payload.get("parent_stage"),
             parent_fingerprint=payload.get("parent_fingerprint"),
-            protocol_sha256=spec.get("protocol_sha256"), **siesta_record,
+            protocol_sha256=spec.get("protocol_sha256"), **stage_record,
         )
         self._save()
         for note in payload.get("notes") or ():
@@ -576,6 +655,10 @@ class StageRunner:
         force = self.force if force is None else bool(force)
         if status == "collected" and not force:
             raise StageError("阶段 %s 已 collected；重新解析请加 --force" % key)
+        if status == "collected":
+            for child in self._affected(key) - {key}:
+                self.state.stages[child] = StageState()
+            self._save()
         stage_dir = self.layout.ensure_stage(key)
 
         if self.state.backend == "transiesta":
@@ -627,6 +710,8 @@ class StageRunner:
         else:
             max_hash_bytes = int(getattr(getattr(self.config, "provenance", None),
                                          "max_hash_bytes", MAX_HASH_BYTES) or MAX_HASH_BYTES)
+            if key == "junction_analyze" and self.context.override_path("out"):
+                stage_dir = self.context.override_path("out")
             outputs_sha256 = hash_stage_outputs(stage_dir, artifacts,
                                                 missing=unhashed,
                                                 max_bytes=max_hash_bytes)
@@ -834,6 +919,8 @@ class StageRunner:
                     from .siesta.workflow import check_prepared, check_outputs
                     check_prepared(self.context, self.get_stage(key))
                     check_outputs(self.layout, key, self.state.stage(key))
+                else:
+                    self._check_aims(key)
                 outcomes.append(StageOutcome(
                     stage=key, status="collected", ok=True,
                     message="已完成，跳过（--force 可重跑）"))

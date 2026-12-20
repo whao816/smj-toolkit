@@ -11,9 +11,9 @@ from __future__ import annotations
 
 #: 纯 CPU 作业默认显式申请的 GRES。
 #:
-#: 为什么要有这个默认值（2026-11-24 在 gpu1 上实测，属于**全项目**的调度经验）：
-#: ``/etc/slurm/slurm.conf`` 里 ``NodeName=gpu1 ... Gres=gpu:4``，而分区 ``main``
-#: 没有为 GRES 设默认值。Slurm 的默认行为是**作业按节点全部 GRES 分配**，于是
+#: 为什么要有这个默认值（2026-11-24 在参考环境实测，不代表所有站点）：
+#: 节点声明 ``Gres=gpu:4``，而分区没有为 GRES 设默认值。
+#: 在这个环境中观察到**作业按节点全部 GRES 分配**，于是
 #: 任何不写 ``--gres`` 的作业都会把 4 张卡一起占下 —— 表现为「节点明明空着
 #: （``CPUAlloc=8/CPUTot=64``），后面的作业却一直 PENDING(Resources)」，而
 #: ``sbatch --test-only`` 给出的预计开始时间正好是前一个作业的时限终点。

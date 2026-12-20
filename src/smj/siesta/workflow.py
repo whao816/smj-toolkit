@@ -6,18 +6,24 @@ from pathlib import Path
 
 from ..errors import StageError
 from ..provenance import canonical_json, sha256_text
+from .execution import COMPUTE, resources
 from .io import sha
 
 
 def stage_protocol(config, name):
     """Only settings affecting this calculation; parent digests cover inherited data."""
     settings = dict(config.siesta)
+    execution = settings.pop("stage_resources", {}).get(name)
+    profile = settings.pop("resource_profile", None)
+    gf = settings.pop("tbtrans_gf", "off")
     pseudos = settings.pop("pseudopotentials", {})
     settings.pop("electrode_reuse", None)
     # Routing switches only: they select collected upstream artifacts, they do not
     # change the physical inputs of the stage whose protocol is being compared.
     settings.pop("reuse_relax_from", None)
     settings.pop("reuse_scf_from", None)
+    if name not in ("molecule_opt", "siesta_junction_relax"):
+        settings.pop("fixed_geometry_from", None)
     contact = settings.pop("contact", {})
     electrode = settings.pop("electrode", {})
     tbgrid = settings.pop("tbtrans_kgrid", settings.get("device_kgrid"))
@@ -56,8 +62,12 @@ def stage_protocol(config, name):
                         initial_moments=config.molecule.initial_moments)
     elif name == "tbtrans_te":
         settings = {"kgrid": tbgrid, "window": config.transport.relative_window()}
+        if gf != "off":
+            settings["tbtrans_gf"] = gf
     elif name == "junction_analyze":
         settings = {"temperature": config.transport.temperature}
+    if execution or (profile is not None and name in COMPUTE):
+        settings["execution"] = resources(config, name)
     return sha256_text(canonical_json(settings))
 
 

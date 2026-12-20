@@ -23,7 +23,7 @@ from .landauer import (ACOUSTIC_ENERGY_EV, ACOUSTIC_TOL, DEFAULT_MAX_CHANNELS,
                        MAX_ABOVE_BAND_T, NEGATIVE_TRANSMISSION_TOL, above_band,
                        conductance_bound, thermal_conductance)
 
-__all__ = ["evaluate_thermal", "summarize"]
+__all__ = ["evaluate_thermal", "imaginary_mode_count", "summarize"]
 
 #: 力收敛门限（eV/Å）。与 ``thermal_relax`` 的 ``relax_force_threshold`` 默认一致。
 MAX_RELAX_FORCE = 1.0e-2
@@ -59,6 +59,22 @@ def _check(name: str, *, passed: bool | None, detail: str) -> dict:
         "missing": passed is None,
         "detail": detail,
     }
+
+
+def imaginary_mode_count(modes) -> int | None:
+    """A missing count or an incompatible threshold cannot certify stability."""
+    if not isinstance(modes, Mapping):
+        return None
+    count = modes.get("count")
+    worst = modes.get("worst_cm1")
+    threshold = _criteria.PH_IMAGINARY_TOL_CM1
+    if (type(count) is not int or count < 0
+            or modes.get("tolerance_cm1") != threshold
+            or (worst is not None and (type(worst) not in (float, int) or not math.isfinite(worst)))):
+        return None
+    if count == 0 and (modes.get("modes") or (worst is not None and worst < threshold)):
+        return None
+    return count
 
 
 def evaluate_thermal(
@@ -164,14 +180,17 @@ def evaluate_thermal(
             "ph_fc_symmetry", passed=fc_asymmetry < 5.0e-2,
             detail="||K-K^T||/||K||=%.2f%%（门限 5%%）" % (fc_asymmetry * 100.0)))
 
-    modes = thermal["imaginary_modes"]
-    count = int(modes.get("count", 0))
-    worst = modes.get("worst_cm1")
-    checks.append(_check(
-        "ph_imaginary_modes", passed=count == 0,
-        detail=("%d 个虚频，最差 %s cm^-1（容限 %.0f）"
-                % (count, "%.2f" % worst if worst is not None else "—",
-                   _criteria.PH_IMAGINARY_TOL_CM1)) if count else "无虚频"))
+    modes = thermal.get("imaginary_modes")
+    count = imaginary_mode_count(modes)
+    if count is None:
+        detail = "虚频计数或容限缺失、无效或与记录不一致"
+    elif count:
+        worst = modes.get("worst_cm1")
+        detail = "%d 个虚频，最差 %s cm^-1（容限 %.0f）" % (
+            count, "%.2f" % worst if worst is not None else "—", _criteria.PH_IMAGINARY_TOL_CM1)
+    else:
+        detail = "无超出容限的虚频"
+    checks.append(_check("ph_imaginary_modes", passed=None if count is None else count == 0, detail=detail))
 
     if lead_cell_match is None:
         checks.append(_check(

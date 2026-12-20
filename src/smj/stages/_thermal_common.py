@@ -18,7 +18,7 @@ from ..slurm import gres_line as slurm_gres
 #:
 #: 电子链算的是有限团簇(有 HOMO-LUMO 隙),用 0.01 eV 没问题;热导器件是
 #: Au(111) 二维板,是金属。0.01 eV 的展宽等于没有展宽,费米面附近的占据
-#: 在自洽迭代里反复跳变,job 26375/26376 都是 200 多圈才能收敛到 1e-4。
+#: 在自洽迭代里反复跳变，历史算例需 200 多圈才能收敛到 1e-4。
 #: 0.1 eV 是金属板的常规值(300 K 物理展宽是 0.026 eV):力常数要的是
 #: ±0.01 Å 两个位移之间的**力差**,展宽只要在两者间保持一致就不引入偏差。
 THERMAL_OCCUPATION_WIDTH_EV = 0.1
@@ -67,7 +67,7 @@ def _gres_line(gres) -> str:
     """生成 ``#SBATCH --gres`` 行 —— 规则本体在 :func:`smj.slurm.gres_line`。
 
     这里只是把共用的 ``--gres=...`` 片段补上 ``#SBATCH`` 前缀。纯 CPU 时必须
-    显式要 ``gpu:0``：gpu1 节点声明了 ``Gres=gpu:4``，不写这一行作业会按整节点
+    显式要 ``gpu:0``：参考节点声明了 ``Gres=gpu:4``，不写这一行作业会按整节点
     GRES 分配，把后面的作业全堵住（实测依据见 :data:`smj.slurm.DEFAULT_CPU_GRES`）。
     """
     fragment = slurm_gres(gres)
@@ -96,7 +96,7 @@ def write_script(path: Path, text: str) -> Path:
     """写作业脚本。
 
     **必须显式 ``newline="\\n"``**：``Path.write_text`` 在 Windows 上会把
-    ``\\n`` 翻成 ``\\r\\n``，而 gpu1 的 ``sbatch`` 直接拒收 DOS 行尾
+    ``\\n`` 翻成 ``\\r\\n``，而 ``sbatch`` 可能直接拒收 DOS 行尾
     (``Batch script contains DOS line breaks``)。本仓其余写远端正文本的地方
     (``inputs._write_script`` / ``geometry.write_aims_geometry`` / ``tcontrol``)
     也都显式指定了 ``newline="\\n"``。

@@ -14,6 +14,7 @@ from ..errors import DependencyMissing, StageError
 from ..junction.criteria import MAX_FERMI_MOMENT_KBT, MIN_QUADRATURE_RATIO, MIN_THERMAL_COVERAGE
 from ..junction.landauer import fermi_quadrature, minus_fermi_derivative, thermal_window, trapz
 from ..stages.base import Stage
+from .gf import gf_plan, verify_gf_receipt
 from .io import dump, read_json, sha, verify_files
 
 
@@ -72,12 +73,13 @@ def _read_channel(path):
                     raise ValueError("k-independent transmission requires a TBtrans .AV.nc source")
                 aggregation = "already averaged"
             else:
+                if path.name.endswith(".AV.nc"):
+                    raise ValueError("a TBtrans .AV.nc source must already be k-averaged")
                 if weights is None:
                     raise ValueError("missing k weights for k-resolved transmission")
                 k_dim = ds.variables["wkpt"].dimensions[0]
                 if variable.dimensions != (k_dim, e_dim):
                     raise ValueError(f"unexpected transmission dimensions {variable.dimensions}")
-                data = weights @ data
                 aggregation = "weighted once"
             return energy, data, {
                 "filename": path.name, "raw_energy_unit": unit,
@@ -99,8 +101,12 @@ def _raw_files(spin):
     raise StageError(f"tbtrans_te: unsupported spin mode {spin!r}")
 
 
-def normalize_spectra(paths, spin):
-    """Read raw Left -> Right physical channels and apply transverse weights once."""
+def read_spectra(paths, spin):
+    """Validate raw channels, returning both the weighted table and the original k rows.
+
+    The last result is a list of (k, energy) arrays, one per physical spin, or
+    None for an already averaged spectrum. Never infer k rows from an average.
+    """
     expected = _raw_files(spin)
     if len(paths) != len(expected):
         raise StageError(f"tbtrans_te: expected spin files {expected}")
@@ -120,7 +126,16 @@ def normalize_spectra(paths, spin):
             grid = energy
         channels.append(channel)
         sources.append(meta)
-    return grid, np.column_stack(channels), sources
+    if channels[0].ndim == 1:
+        return grid, np.column_stack(channels), sources, None
+    weights = np.asarray(sources[0]["k_weights"])
+    return grid, np.column_stack([weights @ channel for channel in channels]), sources, channels
+
+
+def normalize_spectra(paths, spin):
+    """Read raw Left -> Right physical channels and apply transverse weights once."""
+    energy, averaged, sources, _ = read_spectra(paths, spin)
+    return energy, averaged, sources
 
 
 def conductance(energy, channels, temperature):
@@ -169,9 +184,9 @@ class TbtransStage(Stage):
 
     def remote_files_for(self, ctx):
         manifest = ctx.artifact(self.name, "tbtrans-input.json")
-        spin = (read_json(manifest)["spin"] if manifest.is_file()
-                else ctx.config.siesta.get("spin", "unpolarized"))
-        return [*self.remote_files, *_raw_files(spin)]
+        inputs = read_json(manifest) if manifest.is_file() else {}
+        spin = inputs.get("spin", ctx.config.siesta.get("spin", "unpolarized"))
+        return [*self.remote_files, *_raw_files(spin), *(["gf-cache.sha256"] if inputs.get("gf") else [])]
 
     def prepare(self, ctx, stage_dir):
         from .stages import launch, write_script
@@ -220,15 +235,20 @@ class TbtransStage(Stage):
                 any(type(k) is not int or k <= 0 for k in kgrid) or kgrid[2] != 1):
             raise StageError("tbtrans_te: tbtrans_kgrid needs three positive integers with kz = 1")
         fdf = stage_dir / "tbtrans.fdf"
+        flags, gf, before, after = gf_plan(opts.get("tbtrans_gf", "off"), stage_dir, kgrid,
+                                           scf["spin"], fermi_ev)
+        if gf.get("source") and gf["source"] == ctx.config.run.name:
+            raise StageError("tbtrans_te: GF source must be a separate run")
         fdf.write_text(
             f"TBT.HS device.TS.HSX\nTBT.Voltage 0 eV\nTBT.k [{' '.join(map(str, kgrid))}]\n"
-            "TBT.Elecs.Gf.Reuse false\n"
+            f"{flags}"
             "%block TBT.Contours\n spectrum\n%endblock\n%block TBT.Contour.spectrum\n"
             f" from {grid[0]:.14g} eV to {grid[-1]:.14g} eV\n file energies.dat\n%endblock\n"
             "%include transiesta.fdf\n", encoding="ascii", newline="\n")
         files = {name: sha(stage_dir / name) for name in sorted(required | {fdf.name, grid_path.name})}
         attempt = uuid.uuid4().hex
         manifest = dump(stage_dir / "tbtrans-input.json", {
+            "gf": gf,
             "files": files, "attempt": attempt, "fermi_eV": fermi_ev, "spin": scf["spin"],
             "kgrid": list(kgrid), "smearing_eV": float(smearing[1]),
             "upstream_sha256": {"siesta_electrode/electrode.json": sha(electrode_dir / "electrode.json"),
@@ -240,9 +260,10 @@ class TbtransStage(Stage):
         check.write_text("".join(f"{digest}  {name}\n" for name, digest in
                                  (files | {manifest.name: sha(manifest)}).items()),
                          encoding="ascii", newline="\n")
-        commands = ["sha256sum -c tbtrans-input.sha256",
-                    launch(ctx, "tbtrans", "tbtrans.fdf") + " > tbtrans.out 2>&1",
-                    "sha256sum tbtrans-input.json tbtrans.out " + " ".join(raw) + " > output.sha256"]
+        outputs = [*raw, *(["gf-cache.sha256"] if gf else [])]
+        commands = ["sha256sum -c tbtrans-input.sha256", *before,
+                    launch(ctx, "tbtrans", "tbtrans.fdf", stage=self.name, output="tbtrans.out"),
+                    *after, "sha256sum tbtrans-input.json tbtrans.out " + " ".join(outputs) + " > output.sha256"]
         script = write_script(ctx, stage_dir, self.name, commands,
                               [*self.remote_files, *_raw_files("unpolarized"), *_raw_files("collinear")])
         return self.prepared(ctx, stage_dir, inputs=[*[stage_dir / n for n in files], check, manifest, script],
@@ -255,7 +276,13 @@ class TbtransStage(Stage):
         inputs = read_json(input_path)
         verify_files(stage_dir, inputs)
         raw = _raw_files(inputs["spin"])
-        files = _sha_manifest(stage_dir / "output.sha256", [*raw, "tbtrans.out", input_path.name])
+        gf = inputs.get("gf")
+        expected_files = [*raw, "tbtrans.out", input_path.name]
+        if gf:
+            expected_files.append("gf-cache.sha256")
+        files = _sha_manifest(stage_dir / "output.sha256", expected_files)
+        if gf:
+            verify_gf_receipt(stage_dir, gf)
         energy, channels, sources = normalize_spectra([stage_dir / f for f in raw], inputs["spin"])
         expected = np.loadtxt(stage_dir / "energies.dat", ndmin=2)[:, 0]
         if energy.shape != expected.shape or not np.allclose(energy, expected, atol=1e-8, rtol=1e-6):
@@ -268,6 +295,8 @@ class TbtransStage(Stage):
         files["output.sha256"] = sha(stage_dir / "output.sha256")
         meta = {key: inputs[key] for key in ("fermi_eV", "spin", "contacts", "upstream_sha256",
                                              "smearing_eV", "kgrid")}
+        if gf:
+            meta["gf"] = gf
         meta.update(files=files, sources=sources, columns=["E_minus_EF_eV", *labels],
                     transmission_unit="dimensionless", electrodes=["Left", "Right"])
         dump(stage_dir / "spectrum.json", meta)

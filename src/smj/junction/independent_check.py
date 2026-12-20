@@ -2,7 +2,7 @@
 """smj 独立复核: 脱离管线锚点重算 Landauer L0/L1/L2(2026-10-14)。
 
 动机(承 docs/taskcard-smj-bdt-benchmark.md §8 与 report §3 "未机械化部分"):
-旗舰算例 `bdt-trans-smj-aae585` 的 L0/L1/L2 一直只有**管线自身**的实现值
+历史算例的 L0/L1/L2 原先只有**管线自身**的实现值
 (`tools/junction/landauer.py`)。科学结论要可证伪, 必须有一条**独立**算路:
 独立数值解析 + 不同的求积(Simpson vs 梯形) + CODATA 常数, 若两者一致, 才排除
 "解析→积分→命名"链上的单位/口径事故(本项目历史上出过 27x Hartree/eV 同类事故)。

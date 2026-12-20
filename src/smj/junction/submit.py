@@ -4,8 +4,8 @@ submit.py 的 VASP 谓词(_finished/_oszar_converged/_remote_finished/_remote_co
 按 family='smj' 分派到本模块。
 
 P0-3 完成判定 sentinel 化(AGD-2026-09-25-SMJ): 旧谓词只看"文件非空", 实测被误判两次
-- job 24500: 失败的 FHI-aims 把动态库报错写进 aims.out(16 行, 非空) -> 被判"完成";
-- job 24513: aitranss 边算边写 TE.dat, 32 行(扫到 E-EF~-4.2 eV) 时被判"完成"。
+- 失败的 FHI-aims 把动态库报错写进 aims.out(16 行, 非空) -> 被判"完成";
+- aitranss 边算边写 TE.dat, 32 行(扫到 E-EF~-4.2 eV) 时被判"完成"。
 现按三级判定:
   1. 哨兵 `.dsh_done`(阶段脚本末尾写 "退出码 时间戳", 见 templates/sub_*.sh) -> 优先;
   2. 成功标记: aims.out 含 'Have a nice day'(实测: 成功 tip_relax/SCF 各 1 次,
@@ -16,8 +16,8 @@ P0-3 完成判定 sentinel 化(AGD-2026-09-25-SMJ): 旧谓词只看"文件非空
 P0-13(2026-10-24, 真跑缺口 #8) 追加一条更强的约束: **工作目录里声明了阶段脚本、
 且脚本正文写 DONE_SENTINEL 时, 完成/收敛只认哨兵**。原因是 smj 的 aitranss_te 与
 aims_scf 共用远端目录(见 smj_remote_dir 的 R3), 目录级成功标记属于**上一阶段**, 
-会让刚提交 22 s 的 aitranss 被判"完成", 回取到 0 字节 TE.dat.part(实测 run
-c4-trans-smj-692b6c)。哨兵是本轮作业自己写的, 缺失即"本轮未结束"。
+会让刚提交 22 s 的 aitranss 被判"完成", 回取到 0 字节 TE.dat.part。
+哨兵是本轮作业自己写的, 缺失即"本轮未结束"。
 
 纯判定, 不做真实计算。
 """

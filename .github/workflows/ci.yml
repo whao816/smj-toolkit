@@ -1,153 +1,99 @@
 name: CI
-
 on:
+  workflow_dispatch:
+    inputs:
+      expected_commit:
+        description: Independently reviewed full commit ID
+        required: true
+        type: string
+      expected_tree:
+        description: Independently reviewed full tree ID
+        required: true
+        type: string
   push:
-    branches: [master, main]
+    branches: [main]
     tags: ["v*"]
   pull_request:
-    branches: [master, main]
-
+    branches: [main]
 permissions:
   contents: read
-
+env:
+  PYTHONUTF8: "1"
+  MPLBACKEND: Agg
+  PIP_NO_CACHE_DIR: "1"
 jobs:
+  identity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Verify the reviewed source and tag
+        env:
+          COMMIT: ${{ inputs.expected_commit }}
+          TREE: ${{ inputs.expected_tree }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test -n "$COMMIT"
+            test -n "$TREE"
+          fi
+          python scripts/check_release.py tree --expected-commit "$COMMIT" --expected-tree "$TREE" --tag "$TAG"
+          python scripts/gen_junction_provenance.py --check
+          sha256sum --strict -c PUBLIC.sha256
   tests:
-    name: pytest / py${{ matrix.python-version }} / ${{ matrix.os }}
+    needs: identity
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
         exclude:
-          - os: windows-latest
-            python-version: "3.10"
-          - os: windows-latest
-            python-version: "3.11"
+          - {os: windows-latest, python: "3.10"}
+          - {os: windows-latest, python: "3.11"}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
         with:
-          python-version: ${{ matrix.python-version }}
-          cache: pip
-      - name: Install package and test dependencies
-        run: python -m pip install -e ".[dev]"
-      - name: Run test suite
-        run: python -m pytest -q
-
-  kernel:
-    name: kernel provenance (PROVENANCE.json sha256 + local change log)
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+          persist-credentials: false
+      - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
-      - name: PROVENANCE.json must match kernel files on disk
-        run: python scripts/gen_junction_provenance.py --check
-
-  docs:
-    name: generated reference doc (docs/reference.md vs code)
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install package
-        # 只读代码结构（CLI / dataclass / 判据注册表），不需要 dev extras
-        run: python -m pip install -e .
-      - name: docs/reference.md must be regenerated after contract changes
-        # 改了默认值/子命令/判据而不跑 gen_docs.py 时在这里红，报出第一处差异行号
-        run: python scripts/gen_docs.py --check
-
-  demo:
-    name: demo spectra regression (G/G0, S, ZT)
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install package and pytest
-        # demo 回归只走 landauer 积分与容差比对，不需要 matplotlib/rdkit；
-        # 但下一步要用 pytest，必须把 dev extra 一起装上（2026-11-20：漏装后
-        # `python -m pytest` 直接 ModuleNotFoundError，job 一直红）。
-        run: python -m pip install -e ".[dev]"
-      - name: demo-reference.json must match the spectra and the integrator
-        # 失败原因写进 annotation：匿名看不了 Actions 日志时，check-run 的
-        # annotations 是唯一还能拿到的一句话结论（2026-11-20 排查用）。
-        shell: bash
-        run: |
-          set +e
-          python scripts/gen_demo_reference.py --check 2>&1 | tee /tmp/demo-check.log
-          rc=${PIPESTATUS[0]}
-          summary=$(tail -c 900 /tmp/demo-check.log | tr '\n' ' ')
-          if [ "$rc" -eq 0 ]; then
-            echo "::notice title=demo-reference::${summary}"
-          else
-            echo "::error title=demo-reference::${summary}"
-          fi
-          exit "$rc"
-      - name: Recompute demo transport quantities
-        shell: bash
-        run: |
-          set +e
-          python -m pytest -q tests/test_demo_regression.py --tb=line 2>&1 | tee /tmp/demo-pytest.log
-          rc=${PIPESTATUS[0]}
-          if [ "$rc" -ne 0 ]; then
-            summary=$(grep -E '^(FAILED|ERROR)' /tmp/demo-pytest.log | head -n 5 | tr '\n' ' ')
-            if [ -z "$summary" ]; then
-              summary=$(tail -c 900 /tmp/demo-pytest.log | tr '\n' ' ')
-            fi
-            echo "::error title=demo-pytest::${summary}"
-          fi
-          exit "$rc"
-
-  dist:
-    name: build wheel + sdist, install smoke
-    runs-on: ubuntu-latest
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pip check
+      - run: python -m pytest -q -ra
+  packages:
+    needs: identity
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
-    needs: tests
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Build wheel + sdist (RECORD self-check)
-        run: python scripts/build_wheel.py --check --sdist
-      - name: Install wheel into a clean venv
+      - run: python scripts/build_wheel.py --check --sdist
+      - run: python scripts/check_release.py dist
+      - name: Check both archives in fresh minimal and full environments
+        shell: python
         run: |
-          python -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/python" -m pip install --upgrade pip
-          "$RUNNER_TEMP/venv/bin/python" -m pip install dist/*.whl
-      - name: Smoke test installed CLI
-        run: |
-          set -euo pipefail
-          export PATH="$RUNNER_TEMP/venv/bin:$PATH"
-          smj --version
-          smj verify
-          # 蜕变关系（C7）：只读已有产物。CI 里没有 runs/ 数据集，三条关系
-          # 会全部 SKIP（不是通过），这条命令验的是 CLI 通路本身不炸。
-          smj verify --metamorphic
-          mkdir -p "$RUNNER_TEMP/smoke"
-          cd "$RUNNER_TEMP/smoke"
-          printf '2\nsmoke molecule\nC 0 0 0\nH 1.09 0 0\n' > molecule.xyz
-          smj init . --name smoke --xyz molecule.xyz --mode dry-run
-          smj plan -c smj.yaml
-      - name: Install from sdist into a clean venv
-        run: |
-          python -m venv "$RUNNER_TEMP/venv_sdist"
-          "$RUNNER_TEMP/venv_sdist/bin/python" -m pip install --upgrade pip
-          "$RUNNER_TEMP/venv_sdist/bin/python" -m pip install dist/*.tar.gz
-          "$RUNNER_TEMP/venv_sdist/bin/smj" --version
-          "$RUNNER_TEMP/venv_sdist/bin/smj" verify
-      - uses: actions/upload-artifact@v4
-        with:
-          name: smj-toolkit-dist
-          path: dist/*
-          if-no-files-found: error
+          from pathlib import Path
+          import os, subprocess, sys, tempfile
+          for artifact in Path("dist").resolve().iterdir():
+              for profile in ("minimal", "all"):
+                  with tempfile.TemporaryDirectory() as env:
+                      subprocess.check_call([sys.executable, "-m", "venv", env])
+                      py = Path(env) / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+                      spec = str(artifact) + ("[all]" if profile == "all" else "")
+                      subprocess.check_call([py, "-m", "pip", "install", spec])
+                      subprocess.check_call([py, "-m", "pip", "check"])
+                      subprocess.check_call([py, "-I", "scripts/check_release.py", "smoke", profile])

@@ -9,7 +9,7 @@
 
 ulimit -s unlimited
 # P1-4: aitranss 是 OpenMP 构建 —— 只给 1 核会慢约一个数量级(实测: 单线程 ~10.8 s/点,
-# 全窗 4001 点 ~12 h, 即本会话 24513 被墙钟截断的成因; 16 线程 ~1.46 点/s 全窗 ~42 min;
+# 全窗 4001 点 ~12 h，可能被墙钟截断；16 线程 ~1.46 点/s 全窗 ~42 min;
 # 精确倍率未严格测定, 故只声明"约一个数量级")。
 export OMP_NUM_THREADS={cpus}
 {mkl_setup}

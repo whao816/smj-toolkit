@@ -16,6 +16,9 @@ from ..junction.geometry import read_xyz, write_xyz
 from ..stages._helpers import resolve_anchor_indices_atoms
 from ..stages.base import Stage
 from ..stages.molecule_opt import MoleculeOptStage
+from .execution import (read_runtime, resource_profile, resources, runtime_command,
+                        solver_lines, validate_resources)
+from .gf import validate_gf
 from .geometry import align_device_positions, build_device, build_electrode, inspect_device
 from .io import (NUM, VERSION, convergence, dump, inspect_hsx, inspect_restart, mulliken_populations,
                  open_charge, read_json, relaxed_geometry, sha, verify_files)
@@ -35,6 +38,24 @@ SCREENING_CRITERION = ("outermost two device Au layers within %.2f e of the peri
 
 
 def validate_settings(settings):
+    resource_profile(settings)
+    validate_resources(settings.get("stage_resources", {}))
+    validate_gf(settings.get("tbtrans_gf", "off"))
+    if "fixed_geometry_from" in settings:
+        source = settings["fixed_geometry_from"]
+        electrode = settings.get("electrode", {})
+        if not isinstance(source, str) or not source.strip():
+            raise ConfigError("siesta.fixed_geometry_from requires a collected source run")
+        if settings.get("reuse_relax_from") or settings.get("reuse_scf_from"):
+            raise ConfigError("fixed_geometry_from cannot combine with reuse_relax_from or reuse_scf_from")
+        if not isinstance(electrode, dict) or type(electrode.get("slab_layers")) is not int:
+            raise ConfigError("fixed_geometry_from requires an explicit electrode.slab_layers")
+        try:
+            lead = build_electrode(settings)
+        except (TypeError, ValueError) as exc:
+            raise ConfigError(f"invalid fixed geometry electrode: {exc}") from exc
+        if electrode["slab_layers"] <= lead["principal_layers"]:
+            raise ConfigError("fixed_geometry_from must retain the surface outside the electrode block")
     opts = DEFAULTS | settings
     if "device_mixing_weight" in opts:
         w = opts["device_mixing_weight"]
@@ -89,15 +110,24 @@ def pseudo_paths(ctx, elements):
     return paths
 
 
-def launch(ctx, executable, fdf, *options):
+def launch(ctx, executable, fdf, *options, stage, output):
     args = shlex.join([executable, *options, fdf])
-    return 'mpirun -np "${SLURM_NTASKS:-%d}" %s' % (ctx.config.cluster.ntasks or 1, args)
+    spec = resources(ctx.config, stage)
+    command = 'mpirun -np "${SLURM_NTASKS:-%d}" %s > %s 2>&1' % (
+        spec["ntasks"], args, shlex.quote(output))
+    if spec["solver"] or spec["bind"] != "none":
+        return runtime_command(command, spec)
+    return command
 
 
 def slurm_directives(ctx, stage_name):
     c = ctx.config.cluster
-    args = {"job-name": stage_name, "ntasks": c.ntasks or 1, "partition": c.partition,
-            "time": c.time_limit, "mem": c.mem, "gres": c.gres, "account": c.account, "qos": c.qos}
+    spec = resources(ctx.config, stage_name)
+    args = {"job-name": stage_name, "ntasks": spec["ntasks"], "partition": spec["partition"],
+            "time": spec["time_limit"], "mem": spec["mem"], "gres": spec["gres"],
+            "account": c.account, "qos": c.qos}
+    if spec["bind"] != "none" or spec["solver"]:
+        args.update({"nodes": 1, "cpus-per-task": 1, "distribution": "block:block"})
     lines = []
     for key, val in args.items():
         if val is None:
@@ -208,6 +238,10 @@ class SiestaStage(Stage):
         dump(d / "geometry.json", geom)
         fdf = self.fdf
         lines = _fdf(opts, geom, names, self.label, grid, spin) + extra
+        spec = resources(ctx.config, self.name)
+        if spec["solver"]:
+            lines.extend(solver_lines(spec["solver"]))
+            protocol["execution"] = spec
         if self.label == "device" and "device_mixing_weight" in opts:
             lines.extend([f"SCF.Mixer.Weight {opts['device_mixing_weight']}",
                           "SCF.Mixer.History 6", "SCF.Mix.First true",
@@ -222,7 +256,7 @@ class SiestaStage(Stage):
         (d / "input.sha256").write_text(
             "".join(f"{sha(d / n)}  {n}\n" for n in files), encoding="ascii", newline="\n")
         files.append("input.sha256")
-        command = launch(ctx, "siesta", fdf, *self.options) + " > siesta.out 2>&1"
+        command = launch(ctx, "siesta", fdf, *self.options, stage=self.name, output="siesta.out")
         lines = ["sha256sum -c input.sha256", command,
                  "sha256sum " + shlex.join(["input.sha256", *self.raw]) + " > output.sha256"]
         clean = [*self.remote_files, self.label + ".DM", self.label + ".XV",
@@ -238,6 +272,9 @@ class SiestaStage(Stage):
         outputs = _sha_manifest(d / "output.sha256", ["input.sha256", *self.raw])
         log = (d / "siesta.out").read_text(encoding="utf-8", errors="replace")
         result = convergence(log, open_system=self.name == "transiesta_scf")
+        if "execution" in protocol:
+            spec = protocol["execution"]
+            result["runtime"] = read_runtime(log, spec["solver"], spec["ntasks"])
         result.update(spin=protocol["spin"], files=inputs | outputs,
                       attempt=protocol["attempt"])
         if result["spin"] == "collinear" and result["final_moment_muB"] is None:
@@ -271,8 +308,34 @@ class Molecule(SiestaStage):
     outputs = ("opt.xyz", "molecule.json")
     input_hint = "molecule.xyz and SIESTA species"
 
+    def validate_initial_inputs(self, ctx):
+        ctx.molecule_xyz()
+
     def prepare(self, ctx, stage_dir):
         opts = DEFAULTS | ctx.config.siesta
+        if opts.get("fixed_geometry_from"):
+            source = _relax_reuse_dir(ctx).parent / "molecule_opt"
+            if source.resolve() == stage_dir.resolve():
+                raise StageError("fixed_geometry_from requires a separate destination run")
+            saved = read_json(source / "molecule.json")
+            verify_files(source, saved)
+            protocol, result, _, _, _ = self.read_relax(source)
+            ec = ctx.config.electrode
+            anchors = resolve_anchor_indices_atoms(read_xyz(ctx.molecule_xyz()), ec.left_anchor,
+                                                   ec.right_anchor, stage=self.name)
+            if (protocol["xyz_sha256"] != sha(ctx.molecule_xyz())
+                    or protocol["anchor_ids"] != list(anchors)
+                    or protocol["charge"] != ctx.config.molecule.charge
+                    or protocol["multiplicity"] != ctx.config.molecule.multiplicity
+                    or result["max_force_ev_ang"] > opts["force_ev_ang"] + 5e-7
+                    or saved.get("geometry_converged") is not True):
+                raise StageError("fixed geometry source molecule, anchors or force tolerance differ")
+            stage_dir.mkdir(parents=True, exist_ok=True)
+            names = [*result["files"], "output.sha256"]
+            for name in names:
+                shutil.copyfile(source / name, stage_dir / name)
+            return self.prepared(ctx, stage_dir, local_only=True, inputs=[stage_dir / n for n in names],
+                                 notes=[f"Verified source molecule from {source}"])
         xyz = ctx.molecule_xyz()
         mol = ctx.config.molecule
         atoms = read_xyz(xyz)
@@ -452,7 +515,7 @@ def _layer_screening(geom, charges, bulk, spread):
 
 
 def _relax_reuse_dir(ctx):
-    raw = ctx.config.siesta.get("reuse_relax_from")
+    raw = ctx.config.siesta.get("fixed_geometry_from") or ctx.config.siesta.get("reuse_relax_from")
     if not raw:
         return None
     root = ctx.resolve(raw)
@@ -462,7 +525,7 @@ def _relax_reuse_dir(ctx):
     for path in candidates:
         if (path / "relax.json").is_file():
             return path
-    raise StageError("siesta.reuse_relax_from does not contain a collected siesta_junction_relax/relax.json")
+    raise StageError("source does not contain a collected siesta_junction_relax/relax.json")
 
 
 def _scf_reuse_dir(ctx):
@@ -550,23 +613,72 @@ class JunctionRelax(SiestaStage):
         if electrode_geometry != lead["files"]["geometry.json"]:
             raise StageError("reused relaxation was prepared for a different electrode geometry")
         stage_dir.mkdir(parents=True, exist_ok=True)
-        for name in ("final_geometry.json", "contacts.json"):
-            shutil.copyfile(source / name, stage_dir / name)
+        fixed = ctx.config.siesta.get("fixed_geometry_from")
+        if fixed:
+            geometry, contacts = self.fixed_geometry(ctx, read_json(lead_dir / "geometry.json"))
+            dump(stage_dir / "final_geometry.json", geometry)
+            dump(stage_dir / "contacts.json", contacts)
+        else:
+            for name in ("final_geometry.json", "contacts.json"):
+                shutil.copyfile(source / name, stage_dir / name)
         marker = {"source": str(source), "electrode_geometry_sha256": electrode_geometry,
                   "electrode_hsx_sha256": relax.get("electrode_hsx_sha256"),
                   "opt_xyz_sha256": relax.get("opt_xyz_sha256"),
                   "contacts": contacts.get("contacts") or relax.get("contacts") or {},
                   "files": {name: sha(stage_dir / name)
                             for name in ("final_geometry.json", "contacts.json")}}
+        if fixed:
+            marker["fixed_geometry"] = contacts["fixed_geometry"]
         dump(stage_dir / "reuse.json", marker)
         return self.prepared(ctx, stage_dir, local_only=True,
                              inputs=[stage_dir / name for name in marker["files"]] + [stage_dir / "reuse.json"],
                              notes=[f"Reused relaxed junction geometry from {source}"])
 
+    def fixed_geometry(self, ctx, lead):
+        """Verify the original relaxation before making a fixed-ion thickness variant."""
+        from .thickness import audit_device, resize_device
+        source = _relax_reuse_dir(ctx)
+        receipt = read_json(source / "relax.json")
+        verify_files(source, receipt)
+        protocol, result, initial, atoms, cell = self.read_relax(source)
+        final = read_json(source / "final_geometry.json")
+        opts = DEFAULTS | ctx.config.siesta
+        if (receipt.get("geometry_converged") is not True
+                or receipt.get("files", {}).get("final_geometry.json") != sha(source / "final_geometry.json")
+                or receipt.get("files", {}).get("contacts.json") != sha(source / "contacts.json")
+                or receipt.get("opt_xyz_sha256") != protocol["opt_xyz_sha256"]
+                or result["max_force_ev_ang"] > opts["force_ev_ang"] + 5e-7
+                or final != initial | {"positions": align_device_positions(initial, atoms, cell), "cell": cell}
+                or not inspect_device(initial, lead, atoms, cell)["passed"]):
+            raise StageError("fixed_geometry_from requires a verified converged junction and matching XV")
+        ec = ctx.config.electrode
+        if ec.strip_thiol_h is not None and ec.strip_thiol_h != final["mapping"]["strip_h"]:
+            raise StageError("fixed_geometry_from cannot change anchor hydrogen removal")
+        contact = opts.get("contact", {})
+        if "gap" in contact and abs(contact["gap"]-final["gap_A"]) > 1.e-6:
+            raise StageError("fixed_geometry_from cannot change the gap")
+        for side in ("left", "right"):
+            old = final["contacts"][side]
+            for key, value in contact.get(side, {}).items():
+                if value != old.get("height_A" if key == "height" else key):
+                    raise StageError(f"fixed_geometry_from cannot change {side} contact {key}")
+        try:
+            geom, change = resize_device(final, lead, opts["electrode"]["slab_layers"])
+            report = audit_device(geom, lead)
+        except ValueError as exc:
+            raise StageError(f"fixed_geometry_from: {exc}") from exc
+        change.update(source_geometry_sha256=sha(source / "final_geometry.json"),
+                      source_xv_sha256=sha(source / "device.XV"),
+                      source_force_ev_ang=result["max_force_ev_ang"], target_relaxed=False)
+        report["fixed_geometry"] = change
+        return geom, report
+
     def collect(self, ctx, stage_dir):
         marker = stage_dir / "reuse.json"
         if marker.is_file():
             info = read_json(marker)
+            if bool(info.get("fixed_geometry")) != bool(ctx.config.siesta.get("fixed_geometry_from")):
+                raise StageError("fixed geometry mode changed after preparation")
             for name, expected in info["files"].items():
                 if sha(stage_dir / name) != expected:
                     raise StageError(f"reused siesta_junction_relax: {name} changed after prepare")
@@ -575,6 +687,8 @@ class JunctionRelax(SiestaStage):
                       "electrode_hsx_sha256": info["electrode_hsx_sha256"],
                       "opt_xyz_sha256": info["opt_xyz_sha256"],
                       "contacts": info["contacts"], "files": dict(info["files"])}
+            if info.get("fixed_geometry"):
+                result["fixed_geometry"] = info["fixed_geometry"]
             return self.finish(ctx, stage_dir, result, "relax.json")
         protocol, result, geom, atoms, cell = self.read_relax(stage_dir)
         lead_dir, lead = _require_electrode(ctx)
@@ -596,6 +710,10 @@ def _open_boundary(geom):
              "TS.Elecs.Neglect.Principal false", "TS.Elecs.Gf.Reuse false",
              _block("TS.Elecs", ["Left", "Right"]), _block("TS.ChemPots", ["Equilibrium"]),
              _block("TS.ChemPot.Equilibrium", ["mu 0.0 eV", "contour.eq.pole.N 100"])]
+    # With a laterally shifted third cell vector TranSIESTA 5.4.2 cannot
+    # infer the Hartree reference plane. Keep the normal-cell -C convention.
+    if "cell" in geom and np.linalg.norm(geom["cell"][2][:2]) > 1.e-7:
+        lines.append("TS.Hartree.Fix -C")
     for side, direction in [("Left", "-a3"), ("Right", "+a3")]:
         first = geom["electrode_ids"][side.lower()][0]
         lines.append(_block(f"TS.Elec.{side}", ["HS electrode.HSX", "DE electrode.TSDE",

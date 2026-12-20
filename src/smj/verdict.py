@@ -50,7 +50,10 @@ JUDGMENT_SCHEMA = "smj.judgment.v3"
 #: ``siesta/report.py`` 的 B 链 physics_verdict、``junction/landauer.py`` 的
 #: S/κ/ZT 积分公式、``checks.py`` 的等价电子/几何阈值都会改变结论，改动后
 #: 旧 manifest 必须被判过期。故改为「显式模块 + 目录扫描」。
-JUDGMENT_MODULES: tuple[str, ...] = ("verdict.py", "checks.py", "siesta/report.py")
+JUDGMENT_MODULES: tuple[str, ...] = (
+    "verdict.py", "checks.py", "siesta/report.py", "siesta/checks.py",
+    "siesta/kconv.py", "siesta/thickness_compare.py", "phonon/zt.py",
+)
 
 #: 整目录扫描的判定源码（``junction/*.py``，含 landauer/self_energy…）。
 JUDGMENT_SOURCE_DIRS: tuple[str, ...] = ("junction",)

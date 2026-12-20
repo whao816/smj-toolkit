@@ -72,12 +72,12 @@ def test_rejects_mismatched_periodic_transverse_meshes():
 
 def test_stage_script_records_failure_and_validates_scheduler_values(workdir):
     from smj.siesta.stages import write_script
-    cluster = SimpleNamespace(ntasks=2, partition="gpu1", mem=None, gres="gpu:1",
+    cluster = SimpleNamespace(ntasks=2, partition="compute", mem=None, gres="gpu:1",
                               time_limit=None, account=None, qos=None)
     ctx = SimpleNamespace(config=SimpleNamespace(cluster=cluster))
     script = write_script(ctx, workdir, "molecule_opt", ["siesta molecule.fdf"], ["molecule.XV"])
     assert ".dsh_done" in script.read_text() and "set -e" in script.read_text()
-    cluster.partition = "gpu1\nexit 0"
+    cluster.partition = "compute\nexit 0"
     with pytest.raises(ConfigError):
         write_script(ctx, workdir, "molecule_opt", [], [])
 
@@ -119,7 +119,8 @@ def _fixture_output(stage, d, *, mulliken=False):
                 "Atom #   charge [q] valence [e]  Species\n" + rows +
                 "\n--------------------\n Total     0.000000\n")
     if stage.name == "transiesta_scf":
-        log += ("ts-scf: 1 0 0 0 0 -3.40 0\nSCF cycle converged after 1 iterations\n"
+        log += ("ts: Fixing Hartree potential at cell boundary       =    -C\n"
+                "ts-scf: 1 0 0 0 0 -3.40 0\nSCF cycle converged after 1 iterations\n"
                 "transiesta: Charge distribution, target = 55.0\nTotal charge [Q] : 55.01\n")
     (d / "siesta.out").write_text(log + " Max 0.001 constrained\n>> End of run: 10-JAN-2025\n")
     for filename in stage.raw:
@@ -231,6 +232,163 @@ def test_junction_relax_reuses_a_collected_geometry(workdir):
     result = stage.collect(reuse, d)
     assert result.results["reused_from"] == str(source)
     assert (d / "final_geometry.json").is_file()
+
+
+def test_fixed_geometry_changes_only_slab_and_requires_fresh_scf(workdir):
+    from smj.siesta.stages import STAGES, validate_settings
+    from smj.siesta.io import read_json
+    ctx = _context(workdir)
+    for name in ("molecule_opt", "siesta_electrode", "siesta_junction_relax"):
+        stage = STAGES[name]
+        d = ctx.stage_dir(name)
+        stage.prepare(ctx, d)
+        _fixture_output(stage, d)
+        stage.collect(ctx, d)
+    root = workdir / "fixed"
+    root.mkdir()
+    reuse = _context(root)
+    reuse.config.siesta.update(fixed_geometry_from=str(workdir), electrode={"slab_layers": 4},
+                               electrode_reuse=str(ctx.stage_dir("siesta_electrode")))
+    validate_settings(reuse.config.siesta)
+    for key in ("reuse_relax_from", "reuse_scf_from"):
+        with pytest.raises(ConfigError):
+            validate_settings(dict(reuse.config.siesta, **{key: str(workdir)}))
+    for name in ("molecule_opt", "siesta_electrode", "siesta_junction_relax"):
+        stage = STAGES[name]
+        d = reuse.stage_dir(name)
+        assert stage.prepare(reuse, d).local_only
+        stage.collect(reuse, d)
+    receipt = read_json(d / "relax.json")
+    assert receipt["fixed_geometry"]["target_layers"] == 4
+    assert not receipt.get("geometry_converged")
+    assert not (d / "device.fdf").exists()
+    geom = read_json(d / "final_geometry.json")
+    assert len(geom["positions"]) == 74
+    scf = STAGES["transiesta_scf"]
+    dest = reuse.stage_dir(scf.name)
+    assert not scf.prepare(reuse, dest).local_only
+    text = (dest / "transiesta.fdf").read_text()
+    assert "MD.Steps 0" in text and "elec-pos 48\n" in text
+    assert "TS.Hartree.Fix -C\n" in text
+    _fixture_output(scf, dest)
+    assert scf.collect(reuse, dest).results["open_boundary_converged"]
+    assert "TS.Hartree.Fix" not in (workdir / "siesta_junction_relax/device.fdf").read_text()
+    reuse.config.siesta["contact"]["left"]["site"] = "bridge"
+    with pytest.raises(StageError, match="contact"):
+        stage.prepare(reuse, d)
+    reuse.config.siesta["contact"]["left"]["site"] = "top"
+    (ctx.stage_dir("siesta_junction_relax") / "device.XV").write_text("tampered")
+    with pytest.raises(StageError, match="sha256"):
+        stage.prepare(reuse, d)
+
+
+@pytest.mark.parametrize("bad", [None, "", True, 2.5, -1, 3])
+def test_fixed_geometry_requires_a_valid_target(bad):
+    from smj.siesta.stages import validate_settings
+    with pytest.raises(ConfigError):
+        validate_settings({"fixed_geometry_from": "source", "electrode": {"slab_layers": bad}})
+
+
+def test_fixed_geometry_rejects_invalid_source_molecule(workdir):
+    from smj.siesta.stages import STAGES
+    ctx = _context(workdir)
+    stage = STAGES["molecule_opt"]
+    d = ctx.stage_dir(stage.name)
+    stage.prepare(ctx, d)
+    _fixture_output(stage, d)
+    stage.collect(ctx, d)
+    (workdir / "siesta_junction_relax").mkdir()
+    (workdir / "siesta_junction_relax/relax.json").write_text("{}")
+    root = workdir / "fixed"
+    root.mkdir()
+    other = _context(root)
+    other.config.siesta.update(fixed_geometry_from=str(workdir), electrode={"slab_layers": 4})
+    other.molecule_xyz().write_text("2\ninput\nS 0 0 0\nS 0 0 5\n")
+    with pytest.raises(StageError, match="molecule"):
+        stage.prepare(other, other.stage_dir(stage.name))
+
+
+def thickness_pair(workdir, *, with_coarse=False):
+    """Collected synthetic runs with actual NetCDF, geometry and receipt files."""
+    from test_siesta_spectrum import netcdf
+    from smj.siesta import get_stage
+    from smj.siesta.io import dump, sha
+    from smj.state import RunState
+
+    pytest.importorskip("matplotlib")
+    ref, new = workdir / "reference", workdir / "thin"
+    cases = [(ref, 5, .5, 2), (new, 4, .49, 2)]
+    if with_coarse:
+        cases.append((workdir / "coarse", 5, .501, 1))
+    for folder, layers, value, mesh in cases:
+        folder.mkdir()
+        state = RunState(folder.name, backend="transiesta")
+        ctx = _context(folder)
+        ctx.config.run = SimpleNamespace(name=folder.name)
+        ctx.config.transport = SimpleNamespace(relative_window=lambda: (-1., .005, 1.), temperature=300.)
+        ctx.override_path = lambda key: None
+        opts = ctx.config.siesta
+        opts.update(electrode={"slab_layers": layers}, device_kgrid=[mesh, 1, 1],
+                    electrode_kgrid=[mesh, 1, 12], tbtrans_kgrid=[2, 1, 1])
+        if folder == new:
+            opts.update(fixed_geometry_from=str(ref), electrode_reuse=str(ref / "siesta_electrode"))
+        dump(folder / "run_spec.json", {"molecule": {"sha256": sha(ctx.molecule_xyz())},
+             "config": {"siesta": opts, "transport": {}, "electrode": {}}})
+        for name in ("molecule_opt", "siesta_electrode", "siesta_junction_relax",
+                     "transiesta_scf", "tbtrans_te", "junction_analyze"):
+            stage = get_stage(name)
+            d = ctx.stage_dir(name)
+            d.mkdir()
+            prepared = stage.prepare(ctx, d)
+            if name == "tbtrans_te":
+                grid = np.loadtxt(d / "energies.dat")[:, 0]
+                netcdf(d / "device.TBT.nc", grid, np.full((2, len(grid)), value),
+                       k_shift=1.e-16 if folder == new else 0., unit="eV")
+                (d / "tbtrans.out").write_text("TBtrans\n")
+                files = ("device.TBT.nc", "tbtrans.out", "tbtrans-input.json")
+                (d / "output.sha256").write_text("".join(f"{sha(d / f)}  {f}\n" for f in files))
+            elif not prepared.local_only:
+                _fixture_output(stage, d, mulliken=True)
+            stage.collect(ctx, d)
+            state.set(name, status="collected", siesta_protocol="synthetic",
+                      inputs_sha256=({str(folder / "tbtrans_te" / f): sha(folder / "tbtrans_te" / f)
+                                      for f in ("spectrum.json", "transmission.tsv")}
+                                     if name == "junction_analyze" else {}),
+                      siesta_parents={p: state.stage(p).outputs_sha256 for p in stage.depends},
+                      outputs_sha256={f: sha(d / f) for f in stage.outputs})
+        state.save(folder / "state.json")
+    return ref, new
+
+
+def test_thickness_comparison_from_raw_spectra(workdir):
+    from smj.siesta.io import dump, read_json
+    from smj.siesta.thickness_compare import compare
+
+    ref, new = thickness_pair(workdir)
+    result = compare(ref, new)
+    assert result["relative_change"] == pytest.approx(-.02)
+    assert result["variant"]["T_EF"] == pytest.approx(.49)
+    assert not result["passed"] and compare(ref, new, .03)["passed"]
+    assert 0 < result["max_kpoint_difference"] < 1.e-14
+    with pytest.raises(ValueError):
+        compare(new, ref)
+    saved = new / "junction_analyze/results.json"
+    original = read_json(saved)
+    dump(saved, original | {"G_over_G0": .5})
+    with pytest.raises(ValueError, match="conductance"):
+        compare(ref, new)
+    dump(saved, original)
+    (new / "tbtrans_te/device.TBT.nc").write_bytes(b"invalid")
+    with pytest.raises(StageError, match="sha256"):
+        compare(ref, new)
+
+
+def test_thickness_check_does_not_ignore_different_sampling(monkeypatch):
+    from smj.siesta import thickness_compare
+    points = {"ref": np.array([[.4, .2, 0]]), "moved": np.array([[.4, .201, 0]])}
+    monkeypatch.setattr(thickness_compare, "_load", lambda k: ({}, (), {}, {}, {}, points[k]))
+    with pytest.raises(ValueError, match="k-point coordinates"):
+        thickness_compare.compare("ref", "moved")
 
 
 def test_transiesta_scf_reuses_a_collected_device(workdir):

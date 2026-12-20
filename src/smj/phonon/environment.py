@@ -2,7 +2,7 @@
 
 为什么需要它：``thermal.json`` 里的 ``G_ph`` 只有在"同一套数值环境"下才谈得上
 可复现。真正决定这个数的是四样东西 —— Python 与 numpy 的版本、FHI-aims 的
-二进制、species 目录里每一份基组文件、以及随包发布的电极力常数。任何一处变了，
+二进制、species 目录里每一份基组文件、以及本地电极力常数。任何一处变了，
 13.7 pW/K 就可能变成 13.2 或 14.1，而产物里**看不出差别**。
 
 所以这里把它们收成一份 ``environment.json``，算一个 digest 写进 ``thermal.json``；
@@ -145,22 +145,15 @@ def _aims_snapshot(config) -> dict:
 def _lead_fc_snapshot(config) -> dict:
     thermal = getattr(config, "thermal", None)
     value = getattr(thermal, "lead_fc", None) if thermal is not None else None
-    if value in (None, "auto"):
-        try:
-            from .assets import lead_fc_info
+    source = "auto" if value is None else str(value)
+    try:
+        from .assets import lead_fc_info
 
-            info = lead_fc_info()
-        except Exception:  # noqa: BLE001 - 资产缺失由 thermal_analyze.prepare 报
-            return {"source": "auto", "sha256": None, "in_plane": None}
-        return {"source": "auto", "sha256": info["sha256"],
-                "in_plane": info.get("in_plane"),
-                "layers": info.get("layers"),
-                "a_lattice_A": info.get("a_lattice_A")}
-    path = Path(str(value))
-    if not path.is_file():
-        return {"source": str(path), "sha256": None, "in_plane": None}
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    return {"source": str(path), "sha256": payload.get("sha256"),
+        payload = lead_fc_info(value)
+    except (TypeError, ValueError, OSError, EOFError, OverflowError):
+        # 仅记录已实测的摘要；具体错误由 thermal_analyze.prepare 报告。
+        return {"source": source, "sha256": None, "in_plane": None}
+    return {"source": source, "sha256": payload["sha256_actual"],
             "in_plane": payload.get("in_plane"),
             "layers": payload.get("layers"),
             "a_lattice_A": payload.get("a_lattice_A")}

@@ -31,6 +31,14 @@ def _max_transmission(rows, index: int) -> dict:
     }
 
 
+def channel_moments(energy, transmission, weights):
+    """Raw L0, L1, L2 on an ascending relative-eV grid, before spin weighting."""
+    l0 = trapz([t * w for t, w in zip(transmission, weights)], energy)
+    l1 = trapz([e * t * w for e, t, w in zip(energy, transmission, weights)], energy)
+    l2 = trapz([e * e * t * w for e, t, w in zip(energy, transmission, weights)], energy)
+    return abs(l0), l1, abs(l2)
+
+
 def analyze_te_spin(path: str | Path, temperature: float = 300.0) -> dict:
     """双通道 Landauer 量：每通道 L0 / G/G0、E_F 处与积分后的自旋极化率。"""
     rows, channels = read_te_channels(path)
@@ -44,14 +52,8 @@ def analyze_te_spin(path: str | Path, temperature: float = 300.0) -> dict:
     alpha = [max(row[2], 0.0) for row in rows]
     beta = [max(row[3], 0.0) for row in rows]
     weights = [minus_fermi_derivative(energy, temperature) for energy in e_ev]
-    l0_alpha = abs(trapz([t * w for t, w in zip(alpha, weights)], e_ev))
-    l0_beta = abs(trapz([t * w for t, w in zip(beta, weights)], e_ev))
-    # 2026-11-21 批 B (S2): 每通道也积 L1/L2, 用与 analyze_te **同一** helper
-    # 导出 Sα/Sβ、k_e、ZT —— 不复制公式, 否则"加权平均 == 总 S"无从校验。
-    l1_alpha = trapz([e * t * w for e, t, w in zip(e_ev, alpha, weights)], e_ev)
-    l1_beta = trapz([e * t * w for e, t, w in zip(e_ev, beta, weights)], e_ev)
-    l2_alpha = abs(trapz([e * e * t * w for e, t, w in zip(e_ev, alpha, weights)], e_ev))
-    l2_beta = abs(trapz([e * e * t * w for e, t, w in zip(e_ev, beta, weights)], e_ev))
+    l0_alpha, l1_alpha, l2_alpha = channel_moments(e_ev, alpha, weights)
+    l0_beta, l1_beta, l2_beta = channel_moments(e_ev, beta, weights)
     # transport_moments uses spin-degenerate moments. Each single spin carries
     # half their weight in G0 units; S and ZT are ratios and retain their values.
     moments_alpha = transport_moments(

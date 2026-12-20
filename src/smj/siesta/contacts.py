@@ -40,6 +40,7 @@ from ..scan import (
     write_plan,
 )
 from .geometry import build_electrode
+from .io import read_json
 
 SCHEMA = "smj.siesta-contacts.v1"
 #: 缺省变体上限：每个变体都是一次完整六阶段链（含集群作业）。
@@ -269,7 +270,8 @@ def _read_json(path: Path) -> object:
 
 def _contact_fields(entry: dict) -> dict:
     return {key: entry.get(key) for key in
-            ("final_site", "initial_site", "motif", "migrated", "coordination")}
+            ("final_site", "initial_site", "motif", "migrated", "coordination",
+             "anchor_id", "anchor_element", "neighbors", "initial_neighbors")}
 
 
 def _intended_fields(entry: dict) -> dict:
@@ -281,14 +283,24 @@ def _digest(payload: object) -> str:
     return hashlib.sha256(encoded).hexdigest()[:12]
 
 
-def collect_run(path: Path) -> dict:
+def collect_run(path: Path, *, geometry_only=False) -> dict:
     """读一个 run 的接触状态、电导与协议指纹；缺什么标什么，不伪造。"""
     run = Path(path)
     relax = run / "siesta_junction_relax"
     record: dict = {"run": run.name, "run_dir": str(run), "status": "missing",
                     "intended": {}, "achieved": {}, "gates": {},
                     "warnings": [], "issues": [], "missing": []}
-    geometry = _read_json(relax / "geometry.json")
+    # Reuse receipts bind final_geometry.json, not a possible stale original guess.
+    reuse_geometry = geometry_only and (relax / "reuse.json").is_file()
+
+    def read_local(name):
+        if geometry_only and (relax / name).is_file():
+            return read_json(relax / name)
+        return _read_json(relax / name)
+
+    geometry = read_local("final_geometry.json" if reuse_geometry else "geometry.json")
+    if geometry is None and (relax / "reuse.json").is_file():
+        geometry = _read_json(relax / "final_geometry.json")
     if isinstance(geometry, dict):
         contacts = geometry.get("contacts")
         if isinstance(contacts, dict):
@@ -297,8 +309,10 @@ def collect_run(path: Path) -> dict:
     else:
         record["missing"].append("siesta_junction_relax/geometry.json")
 
-    report = _read_json(relax / "contacts.json")
-    results = _read_json(run / "junction_analyze" / "results.json")
+    report = read_local("contacts.json")
+    # A geometry-only audit must not backfill a missing interface with an old
+    # transport result, even if the latter happens to exist on disk.
+    results = None if geometry_only else _read_json(run / "junction_analyze" / "results.json")
     if not isinstance(report, dict) and isinstance(results, dict):
         # 旧 run 只留了 results.json 里的 contacts 段。
         contacts = results.get("contacts")
@@ -310,26 +324,46 @@ def collect_run(path: Path) -> dict:
             record["achieved"] = {side: _contact_fields(contacts.get(side) or {})
                                   for side in ("left", "right")}
         record["relax_passed"] = report.get("passed")
+        record["coordination_cutoff_A"] = report.get("coordination_cutoff_A")
         issues = report.get("issues")
         record["issues"] = list(issues) if isinstance(issues, list) else []
     else:
         record["missing"].append("siesta_junction_relax/contacts.json")
 
+    if geometry_only:
+        if record["intended"] or record["achieved"]:
+            record["status"] = "partial"
+        return record
     if isinstance(results, dict):
         record["gates"] = {key: results.get(key) for key in
                            ("G_over_G0", "G_S", "fermi_eV", "smearing_eV", "spin",
                             "temperature_K", "physical_verdict")}
         warnings = results.get("warnings")
         record["warnings"] = list(warnings) if isinstance(warnings, list) else []
-        upstream = results.get("upstream_sha256")
         spectrum = _read_json(run / "tbtrans_te" / "spectrum.json")
         kgrid = spectrum.get("kgrid") if isinstance(spectrum, dict) else None
+        spec = _read_json(run / "run_spec.json") or {}
+        cfg = spec.get("config", {})
+        settings = dict(cfg.get("siesta", {}))
+        for key in ("contact", "electrode_reuse", "reuse_relax_from", "reuse_scf_from", "fixed_geometry_from"):
+            settings.pop(key, None)
         protocol = {"spin": results.get("spin"),
+                    "temperature_K": results.get("temperature_K"),
+                    "molecule": spec.get("molecule", {}).get("sha256"),
+                    "anchors": [cfg.get("electrode", {}).get(side + "_anchor")
+                                for side in ("left", "right")],
+                    "settings": settings,
+                    "window": cfg.get("transport", {}).get("energy_window"),
                     "smearing_eV": results.get("smearing_eV"),
-                    "tbtrans_kgrid": list(kgrid) if isinstance(kgrid, (list, tuple)) else kgrid,
-                    "upstream_sha256": upstream if isinstance(upstream, dict) else None}
+                    "tbtrans_kgrid": list(kgrid) if isinstance(kgrid, (list, tuple)) else kgrid}
+        record["upstream_sha256"] = results.get("upstream_sha256")
         record["protocol"] = protocol
-        record["protocol"]["digest"] = _digest(protocol)
+        if (protocol["molecule"] and protocol["settings"] and protocol["tbtrans_kgrid"]
+                and all(protocol[key] is not None for key in ("spin", "temperature_K", "smearing_eV"))):
+            record["protocol"]["digest"] = _digest(protocol)
+        else:
+            record["protocol"] = None
+            record["missing"].append("protocol")
     else:
         record["missing"].append("junction_analyze/results.json")
 
@@ -367,19 +401,23 @@ def compare_runs(records: list[dict]) -> dict:
         counts: dict[str, int] = {}
         for digest in digests:
             counts[digest] = counts.get(digest, 0) + 1
-        majority = max(counts, key=lambda key: counts[key])
+        best = max(counts.values())
+        leaders = [key for key, n in counts.items() if n == best]
+        if len(leaders) == 1:
+            majority = leaders[0]
     rows = []
     for record in records:
         digest = (record.get("protocol") or {}).get("digest")
         # 没有采集到电导的 run（status=partial/missing）本来就没有协议信息，
         # 不能当成"协议不一致"——那会让缺结果的变体看起来像参数被改过。
-        protocol_differs = (digest is not None and majority is not None
+        protocol_differs = (digest is not None
                             and digest != majority)
         migrated = _migrated(record)
         gates = record.get("gates") or {}
         value = gates.get("G_over_G0")
         eligible = (record["status"] == "ok" and isinstance(value, (int, float))
-                    and not migrated and not protocol_differs)
+                    and math.isfinite(value) and record.get("relax_passed") is True
+                    and digest is not None and not migrated and not protocol_differs)
         left = record["intended"].get("left") or {}
         right = record["intended"].get("right") or {}
         rows.append({
@@ -449,13 +487,15 @@ def render_compare(result: dict) -> str:
             extra = ("" if known == total
                      else "；另有 %d 个 run 尚未采集电导，没有协议信息" % (total - known))
             lines.append("协议指纹一致（digest %s，%d 个 run 有协议信息）：自旋/展宽/"
-                         "TBtrans k 网格/上游 sha256 相同%s。"
+                         "温度/分子/基组与网格设置相同%s。"
                          % (protocol["digest"], known, extra))
     else:
         lines.append("协议指纹**不一致**（%d 种）：标有 `protocol-differs` 的行只报数，"
                      "不参与分组统计。" % protocol["count"])
     lines.append("")
-    header = ["run", "motif", "高度 Å", "intended site", "final site (L/R)",
+    if known and not protocol["digest"]:
+        lines.append("协议组数量并列，未选出主组，不汇总跨组数据。")
+    header = ["run", "协议", "motif", "高度 Å", "intended site", "final site (L/R)",
               "migrated", "G/G0", "E_F eV", "状态"]
     lines.append("| " + " | ".join(header) + " |")
     lines.append("| " + " | ".join("---" for _ in header) + " |")
@@ -477,7 +517,7 @@ def render_compare(result: dict) -> str:
         status = row["status"]
         if flags:
             status += " · " + " · ".join(flags)
-        cells = [row["run"], row["motif"], height, sites, final,
+        cells = [row["run"], (row["protocol_digest"] or "—")[:10], row["motif"], height, sites, final,
                  "是" if row["migrated"] else "否",
                  _fmt(row["G_over_G0"], "%.6g"), _fmt(row["fermi_eV"], "%.4f"), status]
         lines.append("| " + " | ".join(cells) + " |")
@@ -512,6 +552,8 @@ def gather(paths: list[Path]) -> list[dict]:
             continue
         if not path.is_dir():
             raise ScanError("%s 既不是 run 目录也不是 scan.json" % path)
+        if (path / "electrode_build/electrode_metadata.json").is_file() and not (path / "siesta_junction_relax").is_dir():
+            raise ScanError(f"{path} 是有限簇运行目录，请使用 contacts compare --records-only 核对双侧接触")
         if not ((path / "junction_analyze" / "results.json").is_file()
                 or (path / "siesta_junction_relax" / "contacts.json").is_file()):
             raise ScanError("%s 里没有 junction_analyze/results.json 或 "

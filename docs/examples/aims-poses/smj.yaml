@@ -1,0 +1,5 @@
+# Synthetic geometry for the offline single-side pose example only.
+run: {name: poses-example, mode: local}
+transport: {backend: aitranss}
+molecule: {xyz: molecule.xyz}
+electrode: {element: Au, left_anchor: S, right_anchor: S}

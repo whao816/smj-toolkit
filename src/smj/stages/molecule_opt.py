@@ -21,7 +21,7 @@ from pathlib import Path
 from ..junction.geometry import read_xyz
 from ..checks import total_electrons
 from ..engines import DEFAULT_ENGINE, all_engines, engine_for_config, get_engine
-from ..errors import StageError
+from ..errors import StageBlocked, StageError
 from ..structure_archive import archive_note, archive_structure
 from ._helpers import est_record, submit_command
 from .base import Collected, Prepared, Stage, register
@@ -70,6 +70,14 @@ class MoleculeOptStage(Stage):
                 "multiplicity": multiplicity}
 
     # -- prepare ----------------------------------------------------------- #
+    def validate_initial_inputs(self, ctx):
+        ctx.molecule_xyz()
+        if engine_for_config(ctx.config).name == "aims":
+            species = ctx.species_dir()
+            if species is None or not species.is_dir():
+                raise StageBlocked(self.name, "请先把 cluster.species_dir 或 paths.species_defaults "
+                                   "指向本地 FHI-aims 元素基组目录；离线准备也需要基组。")
+
     def prepare(self, ctx, stage_dir: Path) -> Prepared:
         stage_dir = Path(stage_dir)
         xyz = ctx.molecule_xyz()

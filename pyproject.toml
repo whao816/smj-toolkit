@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "smj-toolkit"
-version = "0.4.3"
+version = "0.5.0"
 description = "Single-molecule junction transport workflow (standalone)"
 readme = "README.md"
 license = { text = "MIT" }
@@ -37,6 +37,7 @@ all = ["matplotlib>=3.7", "pytest>=8", "netCDF4>=1.6"]
 smj = "smj.cli:main"
 
 [tool.setuptools]
+license-files = ["LICENSE", "NOTICE.md"]
 package-dir = { "" = "src" }
 
 [tool.setuptools.packages.find]
@@ -45,7 +46,6 @@ include = ["smj*"]
 
 [tool.setuptools.package-data]
 "smj.junction" = ["templates/*", "PROVENANCE.json"]
-"smj.phonon" = ["data/*/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

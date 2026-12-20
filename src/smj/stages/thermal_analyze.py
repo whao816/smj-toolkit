@@ -9,8 +9,7 @@
 4. Caroli 公式 ``T_ph = Tr[G^r Γ_L G^a Γ_R]``，``N_k=1``（D10：3×3 超胞的 Γ）；
 5. Landauer 积分，三条 fail-closed（带顶非零 / 声学支 > 3 / G > 3G_Q）。
 
-``ZT_total = ZT_e / (1 + G_ph/k_e)`` 只在本阶段**附加**给出，**不参与门控**：
-它是 engineering 参考量，``thermal.json`` 里与 ``G_ph`` 分字段存放。
+声子链独立可用。电子团簇和周期声子器件没有同器件映射，不按同温拼接 ZT。
 """
 
 from __future__ import annotations
@@ -442,12 +441,15 @@ class ThermalAnalyzeStage(Stage):
             raise StageBlocked(
                 self.name, "缺 thermal_fc/force_constants.npy：请先跑 finite_fc 并 collect",
                 [str(fc_path)])
-        path = _lead_fc_path(thermal.lead_fc)
+        try:
+            path = _lead_fc_path(thermal.lead_fc)
+        except FileNotFoundError as exc:
+            raise StageBlocked(self.name, str(exc), ["thermal.lead_fc"]) from exc
         if not path.is_file():
             raise StageBlocked(
                 self.name,
-                "thermal.lead_fc 指向的文件不存在: %s（若用 auto，"
-                "请用 `smj lead-fc --show` 确认随包资产是否完整）" % path,
+                "thermal.lead_fc 指向的文件不存在: %s；请用 "
+                "`smj lead-fc --source DIR --show` 校验自备文件" % path,
                 [str(path)])
         try:
             lead = load_lead_fc(path)
@@ -455,7 +457,7 @@ class ThermalAnalyzeStage(Stage):
                 "thermal_device", "device_metadata.json")).read_text(encoding="utf-8"))
             elements, _, lattice = read_device_structure(Path(ctx.artifact("thermal_fc", "geometry.in")))
             lead_boundary(lead, device_meta, elements, lattice, thermal.fc.cutoff)
-        except (KeyError, IndexError, OSError, TypeError, ValueError) as exc:
+        except (KeyError, IndexError, OSError, TypeError, ValueError, EOFError, OverflowError) as exc:
             raise StageBlocked(self.name, "与 thermal.lead_fc 自检失败: %s" % exc,
                                [str(path)]) from exc
         return self.prepared(
@@ -664,11 +666,7 @@ class ThermalAnalyzeStage(Stage):
                 % (nominal or 0.0, span or 0.0, 100.0 * shortfall))
         if plot_note:
             notes.append(plot_note)
-        if payload["zt"].get("zt_total") is not None:
-            notes.append(
-                "ZT_total = %.5f（电子 ZT %.5f，G_ph/k_e = %.3f）；仅作参考，不参与门控"
-                % (payload["zt"]["zt_total"], payload["zt"]["zt_electronic"],
-                   payload["zt"]["g_ph_over_k_e"]))
+        notes.append("ZT_total 不可得：" + payload["zt"]["reason"])
         return self.collected(
             ctx, stage_dir, artifacts=["thermal.json", "environment.json"],
             results=results, notes=notes)
@@ -676,42 +674,11 @@ class ThermalAnalyzeStage(Stage):
     # -- 内部 -------------------------------------------------------------- #
     @staticmethod
     def _zt_payload(ctx, g_ph: float, temperature: float) -> dict:
-        """从 ``junction_analyze/results.json`` 读电子量,给出总 ZT。
+        """同温和标量热导不足以证明同器件；不影响独立的声子热导。"""
+        from ..phonon.zt import device_check
 
-        缺电子结果时返回 ``{"available": False, ...}`` —— 声子链不依赖电子链,
-        单独跑 thermal 全链是允许的。
-        """
-        path = ctx.artifact("junction_analyze", "results.json")
-        try:
-            data = json.loads(Path(path).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {"available": False,
-                    "reason": "缺 junction_analyze/results.json（电子链未跑）"}
-        block = data.get("junction", data) if isinstance(data, dict) else {}
-        try:
-            electronic_temperature = float(block["temperature_K"])
-        except (KeyError, TypeError, ValueError):
-            return {"available": False, "reason": "results.json 缺有效电子温度 temperature_K"}
-        if not np.isfinite(electronic_temperature) or electronic_temperature <= 0:
-            return {"available": False, "reason": "results.json 电子温度无效"}
-        if not np.isclose(electronic_temperature, temperature, atol=0, rtol=1e-10):
-            return {"available": False, "reason": "电子与声子温度不一致",
-                    "electronic_temperature_K": electronic_temperature,
-                    "phonon_temperature_K": temperature}
-        try:
-            zt_e = float(block["ZT_electronic"])
-            k_e = float(block["k_e_pW_per_K"])
-        except (KeyError, TypeError, ValueError):
-            return {"available": False, "reason": "results.json 缺 ZT_electronic/k_e"}
-        if not np.isfinite([zt_e, k_e]).all() or k_e <= 0:
-            return {"available": False, "reason": "电子 ZT 或 k_e 无效，无法定义 ZT_total"}
-        return {
-            "available": True,
-            "zt_electronic": zt_e,
-            "k_e_pW_per_K": k_e,
-            "g_ph_over_k_e": g_ph / k_e,
-            "zt_total": zt_e / (1.0 + g_ph / k_e),
-        }
+        return device_check(ctx.artifact("junction_analyze", "results.json"),
+                            ctx.artifact("thermal_fc", "geometry.in"), temperature)
 
     @staticmethod
     def _elements(geometry: Path) -> list[str]:

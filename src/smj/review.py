@@ -1060,7 +1060,8 @@ def review_run(target: Any, *, force: bool = True,
         snapshot = load_run_spec(run_dir) or {}
         backend = ((snapshot.get("config") or {}).get("transport") or {}).get("backend")
     if backend == "transiesta" or (recorded or {}).get("backend") == "transiesta":
-        from .siesta.report import _verdict_reason, evidence
+        from .siesta.checks import LABELS
+        from .siesta.report import evidence
         from .state import DONE_STATUSES, OPTIONAL_STAGES, RunState
         state = RunState.load(run_dir / "state.json", run=result.run_id, backend=backend)
         # 可选阶段（ΔSCF）在 state 里可能只剩阶段记录、extra 标记已丢；
@@ -1070,22 +1071,20 @@ def review_run(target: Any, *, force: bool = True,
                                   and state.stages[name].status in DONE_STATUSES))
         audit = evidence(run_dir, state, cfg)
         result.siesta = {"physics_verdict": audit["physics_verdict"],
+                         "original_verdict": audit["original_verdict"], "checks": audit["checks"],
                          "engineering_passed": not audit["issues"], "stages": audit["stages"],
                          "contacts": audit["contacts"], "transport": audit["transport"],
                          "dscf": audit.get("dscf"), "kconv": audit.get("kconv")}
         for name, issue in audit["issues"].items():
             result.add("error", "siesta_stage", f"{name}: {issue}", stage=name)
+        for row in audit["checks"]:
+            if row["status"] in ("failed", "invalid"):
+                result.add("error", "siesta_convergence",
+                           f"{LABELS[row['axis']]}：{row['status']}（{row.get('reason') or '数值检查未通过'}）")
         verdict = audit["physics_verdict"]
-        if verdict == "failed":
-            result.add("error", "siesta_convergence",
-                       "物理判定 failed：横向 k 点或屏蔽的数值判据未通过")
-        elif verdict == "passed":
-            result.add("info", "siesta_numeric_scope",
-                       "横向 k 点与屏蔽的数值判据通过；不构成实验有效性证据")
-        else:
-            reason = _verdict_reason(audit.get("scf"), audit.get("kconv"))
-            result.add("warning", "siesta_convergence",
-                       f"物理判定 inconclusive：{reason}")
+        if verdict != "passed":
+            result.add("error" if verdict == "failed" else "warning", "siesta_convergence",
+                       f"物理判定 {verdict}：未用数值检查覆盖归档判定")
         result.finalize()
         target_path = Path(output) if output else run_dir / "review.json"
         previous, _ = _load_json(target_path)
@@ -1226,7 +1225,10 @@ def _thermal_review(result: ReviewResult, run_dir: Path, cfg: Any) -> None:
         return
     try:
         from .analysis import read_thermal
+        thermal_digest = sha256_file(path)
         thermal, warnings = read_thermal(path)
+        if thermal_digest is None or thermal_digest != sha256_file(path):
+            raise ValueError("thermal.json 缺少可核验摘要或读取期间发生变化")
     except ValueError as exc:
         result.thermal = {"available": False, "reason": str(exc)}
         result.add("error", "thermal_unreadable",
@@ -1250,6 +1252,7 @@ def _thermal_review(result: ReviewResult, run_dir: Path, cfg: Any) -> None:
     g_ph = float(thermal["g_ph_pw_per_k"])
     result.thermal = {
         "available": True,
+        "thermal_sha256": thermal_digest,
         "verdict": outcome["verdict"],
         "g_ph_pw_per_k": g_ph,
         "g_quantum_pw_per_k": float(thermal["g_quantum_pw_per_k"]),

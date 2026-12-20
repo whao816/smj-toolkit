@@ -3,7 +3,7 @@
 动机(两条实测/既有教训):
 1. 任务卡 §7.1 **内存纪律**: "slurm `CR_CORE_MEMORY` 按**申请内存**记账(NEB 并发各 32G
    曾占满 96/122G) → 本族作业必须显式 `--mem` + 短 `--time`, 不做整节点默认申请"。
-2. 本会话 gpu1 实测: 节点 **64 核 / 124703 MB**; smj 的 SCF 单作业用 `--mem=48G`,
+2. 参考节点实测: **64 核 / 124703 MB**; smj 的 SCF 单作业用 `--mem=48G`,
    **内存而非核数**才是并发约束(16 ranks 连 64G 都不够, 降 rank 才过)。
 
 故本模块按**内存**算并发水位, 并把"整节点默认申请"列为违规。
@@ -11,7 +11,7 @@
 """
 from __future__ import annotations
 
-# gpu1 实测(squeue/节点信息): 64 核 / 124703 MB
+# 参考节点(squeue/节点信息): 64 核 / 124703 MB
 NODE_CORES = 64
 NODE_MEM_MB = 124703
 # 工程约定(**非物理判据**): 只用节点内存的 80%, 给调度与其它作业留余量。
@@ -74,7 +74,7 @@ def check_memory_discipline(mem_spec, node_mem_mb: int = NODE_MEM_MB,
 # "一个结要占多少槽位"。原先 safe_concurrency 只回答"一个作业能开几个"(全包无调用者),
 # 但一批结的吞吐不是单作业水位的函数: 一个结要**串行**跑 SCF 与 TE, 两者资源画像差 4 倍,
 # 于是"SCF 开满"与"TE 开满"会互相抢内存/核, 真瓶颈是 min(n_scf/t_scf, n_te/t_te)。
-# 例(gpu1, 132 原子): SCF 12G/4 核/1.5 h, TE 11G/16 核/0.9 h —— 全给 SCF 得 8 槽,
+# 例(132 原子): SCF 12G/4 核/1.5 h, TE 11G/16 核/0.9 h —— 全给 SCF 得 8 槽,
 # 但 TE 抢不到槽, 吞吐被 TE 卡死; 最优是 5 SCF + 2 TE ≈ 80 结/日(实测口径)。
 # ---------------------------------------------------------------------------
 def plan_slots(specs: dict, node_cores: int = NODE_CORES, node_mem_mb: int = NODE_MEM_MB,

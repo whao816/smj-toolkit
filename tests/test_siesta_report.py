@@ -1,13 +1,211 @@
 import json
 
+import pytest
+import yaml
+
 from smj.config import RunConfig, RunInfo
-from smj.report import generate_report
+from smj.report import build_manifest, generate_report
 from smj.review import review_run
 from smj.siesta import get_stage
 from smj.siesta.io import dump, sha
 from smj.siesta.report import _physics_verdict, _screening_text, _verdict_reason, render
 from smj.siesta.workflow import stage_protocol
 from smj.state import RunLayout, RunState
+
+
+@pytest.fixture
+def comparison_files(workdir):
+    from test_siesta_stages import thickness_pair
+    from smj.siesta import kconv, thickness_compare
+
+    ref, thin = thickness_pair(workdir, with_coarse=True)
+    folder = workdir / "evidence"
+    folder.mkdir()
+    dump(folder / "k.json", kconv.compare(workdir / "coarse", ref))
+    dump(folder / "layers.json", thickness_compare.compare(ref, thin))
+    inputs = folder / "checks.yaml"
+    inputs.write_text(
+        "schema: smj.checks-input.v1\nchecks:\n"
+        "  - {axis: kconv, refined: ../reference, file: k.json}\n"
+        "  - {axis: thickness, reference: ../reference, variant: ../thin, file: layers.json}\n",
+        encoding="utf-8")
+    return ref, thin, inputs
+
+
+def _statuses(man):
+    return {row["axis"]: row["status"] for row in man["checks"]}
+
+
+def test_screening_and_k_cannot_hide_thickness_failure(comparison_files, capsys):
+    from smj.cli import main
+
+    ref, thin, inputs = comparison_files
+    assert _statuses(build_manifest(ref))["thickness"] == "not_assessed"
+    before = {p: sha(p) for p in ref.parent.rglob("*") if p.is_file()}
+    args = ["report", "--run-dir", str(ref), "--checks", str(inputs), "--json"]
+    assert main(args + ["--strict"]) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["written"] == []
+    man = out["manifest"]
+    assert _statuses(man) == {"screening": "passed", "kconv": "passed",
+                              "tbtrans_kconv": "not_assessed", "thickness": "failed",
+                              "thermal_window": "passed", "fermi_quadrature": "passed"}
+    assert man["original_verdict"] == man["verdict"]["physics_verdict"] == "inconclusive"
+    assert man["verdict"]["engineering_passed"]
+    assert all(term in out["report"] for term in (
+        "电极屏蔽", "横向 k", "不能声称厚度收敛", "-2.0000%", "inconclusive", "Kₑ"))
+    assert main(args) == 0
+    assert json.loads(capsys.readouterr().out)["manifest"]["checks"] == man["checks"]
+    other = build_manifest(thin, checks=inputs)
+    assert _statuses(other)["thickness"] == "failed"
+    assert _statuses(other)["kconv"] == "not_assessed"
+    assert other["kconv"] is None
+    assert before == {p: sha(p) for p in ref.parent.rglob("*") if p.is_file()}
+
+
+def test_bad_comparisons_are_local_to_one_check(comparison_files):
+    from smj.siesta.io import read_json
+
+    ref, thin, inputs = comparison_files
+    path = inputs.parent / "layers.json"
+    original = read_json(path)
+    for key, value in (("results_sha256", "0"*64), ("geometry_sha256", "0"*64),
+                       ("temperature_K", 301), ("layers", 3), ("grids", {}),
+                       ("spectrum_sha256", "0"*64), ("name", "other")):
+        dump(path, original | {"variant": original["variant"] | {key: value}})
+        statuses = _statuses(build_manifest(ref, checks=inputs))
+        assert statuses["thickness"] == "invalid" and statuses["kconv"] == "passed"
+    dump(path, original | {"passed": True, "conductance_agrees": True, "tolerance": .1})
+    assert _statuses(build_manifest(ref, checks=inputs))["thickness"] == "invalid"
+    dump(path, original)
+    doc = yaml.safe_load(inputs.read_text())
+    doc["checks"][1].update(reference="../thin", variant="../reference")
+    inputs.write_text(yaml.safe_dump(doc))
+    assert _statuses(build_manifest(thin, checks=inputs))["thickness"] == "invalid"
+    path.unlink()
+    assert _statuses(build_manifest(ref, checks=inputs))["thickness"] == "not_assessed"
+
+
+def test_missing_and_invalid_k_evidence_do_not_replace_archived_verdict(comparison_files, capsys):
+    from smj.cli import main
+    from smj.siesta.io import read_json
+
+    ref, thin, inputs = comparison_files
+    data = read_json(inputs.parent / "k.json")
+    doc = yaml.safe_load(inputs.read_text())
+    doc["checks"].pop()
+    inputs.write_text(yaml.safe_dump(doc))
+    args = ["report", "--run-dir", str(ref), "--checks", str(inputs), "--json", "--strict"]
+    assert main(args) == 0  # optional thickness not requested
+    assert json.loads(capsys.readouterr().out)["manifest"]["original_verdict"] == "inconclusive"
+    assert _statuses(build_manifest(thin, checks=inputs))["kconv"] == "invalid"
+    dump(ref / "kconv.json", data)
+    first = generate_report(ref, include_checks=True)
+    assert _statuses(first["manifest"])["kconv"] == "passed"
+    assert first["manifest"]["verdict"]["physics_verdict"] == "inconclusive"
+    assert review_run(ref).siesta["physics_verdict"] == "inconclusive"
+    dump(ref / "kconv.json", data | {"refined_meshes": ["tbtrans"]})
+    second = generate_report(ref, include_checks=True)
+    assert second["stale_manifest"] and _statuses(second["manifest"])["kconv"] == "invalid"
+    assert not review_run(ref).ok
+    (inputs.parent / "k.json").unlink()
+    assert main(args) == 1
+    assert _statuses(json.loads(capsys.readouterr().out)["manifest"])["kconv"] == "not_assessed"
+    assert main(args + ["--force"]) == 1
+    assert json.loads(capsys.readouterr().out)["ok"] is False
+
+
+def test_grid_and_spectrum_receipts_are_rechecked(comparison_files):
+    from smj.siesta.io import read_json
+
+    ref, thin, inputs = comparison_files
+    other = thin / "tbtrans_te/transmission.tsv"
+    original = other.read_bytes()
+    other.write_bytes(original + b"\n")
+    assert _statuses(build_manifest(ref, checks=inputs))["thickness"] == "invalid"
+    other.unlink()
+    assert _statuses(build_manifest(ref, checks=inputs))["thickness"] == "not_assessed"
+    other.write_bytes(original)
+    receipt = thin / "state.json"
+    state = read_json(receipt)
+    saved = receipt.read_bytes()
+    state["stages"]["junction_analyze"]["inputs_sha256"]["spectrum.json"] = "0" * 64
+    dump(receipt, state)
+    assert _statuses(build_manifest(ref, checks=inputs))["thickness"] == "invalid"
+    receipt.write_bytes(saved)
+    spec_path = thin / "run_spec.json"
+    spec = read_json(spec_path)
+    dump(spec_path, spec | {"molecule": {"sha256": "another-molecule"}})
+    assert _statuses(build_manifest(ref, checks=inputs))["thickness"] == "invalid"
+    dump(spec_path, spec)
+    # Same forged grids on both sides must still disagree with the actual FDF.
+    for root in (ref, thin):
+        spec = read_json(root / "run_spec.json")
+        spec["config"]["siesta"]["device_kgrid"][0] = 7
+        dump(root / "run_spec.json", spec)
+    assert _statuses(build_manifest(ref, checks=inputs))["thickness"] == "invalid"
+
+
+def test_local_diagnostics_are_independent():
+    from smj.siesta.checks import local_checks
+
+    data = {"thermal_window": {"coverage": .9},
+            "fermi_quadrature": {"ratio": 1., "first_moment_kbt": .1}}
+    status = _statuses({"checks": local_checks(None, data)})
+    assert status == {"screening": "not_assessed", "thermal_window": "failed",
+                      "fermi_quadrature": "passed"}
+    data["fermi_quadrature"]["first_moment_kbt"] = .3
+    assert _statuses({"checks": local_checks(None, data)})["fermi_quadrature"] == "failed"
+    data["fermi_quadrature"]["ratio"] = float("nan")
+    assert _statuses({"checks": local_checks(None, data)})["fermi_quadrature"] == "invalid"
+
+
+@pytest.mark.parametrize("original", ["failed", "inconclusive", None])
+def test_original_verdict_is_not_inferred_from_numerics(workdir, original):
+    cfg, state = completed(workdir)
+    path = cfg.run_dir / "junction_analyze/results.json"
+    result = json.loads(path.read_bytes())
+    if original is None:
+        del result["physical_verdict"]
+    else:
+        result["physical_verdict"] = original
+    dump(path, result)
+    state.stage("junction_analyze").outputs_sha256[path.name] = sha(path)
+    man = build_manifest(cfg, state=state, include_checks=True)
+    assert man["original_verdict"] == original
+    assert man["verdict"]["physics_verdict"] == (original or "inconclusive")
+
+
+def test_checks_do_not_accept_foreign_or_handwritten_verdict(workdir):
+    cfg, _ = completed(workdir)
+    inputs = workdir / "checks.yaml"
+    inputs.write_text("schema: smj.checks-input.v1\nchecks:\n"
+                      "  - {axis: thickness, reference: other, variant: thin, file: fake.json}\n")
+    assert _statuses(build_manifest(cfg, checks=inputs))["thickness"] == "invalid"
+    inputs.write_text("schema: smj.checks-input.v1\nchecks:\n  - {axis: kconv, passed: true}\n")
+    with pytest.raises(ValueError, match="checks"):
+        build_manifest(cfg, checks=inputs)
+
+
+def test_config_preview_does_not_overwrite_existing_report(workdir, monkeypatch, capsys):
+    from smj.cli import main
+
+    cfg, _ = completed(workdir)
+    monkeypatch.setattr("smj.cli._load_config", lambda args: cfg)
+    old = cfg.run_dir / "report.md"
+    old.write_text("historical")
+    checks = workdir / "checks.yaml"
+    checks.write_text("schema: smj.checks-input.v1\nchecks: []\n")
+    args = ["report", "-c", "fixture.yaml", "--checks", str(checks)]
+    assert main(args) == 0
+    assert "分项数值检查" in capsys.readouterr().out
+    assert main(args + ["--no-checks", "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["ok"] is False
+    assert old.read_text() == "historical"
+    assert not (cfg.run_dir / "manifest.json").exists()
+    (cfg.run_dir / "state.json").write_text("invalid")
+    assert main(args + ["--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["ok"] is False
 
 
 def completed(root):

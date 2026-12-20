@@ -490,6 +490,7 @@ def build_manifest(target: Any, *, run_id: str | None = None,
                    state: RunState | None = None,
                    stages: Iterable[str] | None = None,
                    include_checks: bool = False,
+                   checks: str | Path | None = None,
                    system: str | None = None) -> dict:
     """汇总 run 目录 -> manifest dict（不写文件）。"""
     run_dir, config = _run_dir_of(target)
@@ -556,7 +557,10 @@ def build_manifest(target: Any, *, run_id: str | None = None,
     spec_data = dict(spec or {}) or dict((run_spec or {}).get("config") or {})
     if state.backend == "transiesta":
         from .siesta.report import manifest
-        return manifest(run_dir, state, config, rid, spec_data, run_spec, provenance, include_checks, warnings)
+        return manifest(run_dir, state, config, rid, spec_data, run_spec, provenance,
+                        include_checks or checks is not None, warnings, checks=checks)
+    if checks is not None:
+        raise ValueError("--checks 只适用于 TranSIESTA 运行")
     input_summary = _input_summary(run_dir, spec_data, warnings, run_spec=run_spec)
     inventory = _inventory(run_dir, stages if stages is not None
                            else discover_stages(run_dir))
@@ -673,6 +677,17 @@ def build_manifest(target: Any, *, run_id: str | None = None,
             manifest["verdict"] = {"error": "validate_junction_run 失败: %s" % exc}
     manifest["totals"] = totals
     manifest["review"] = _review_summary(run_dir)
+    thermal_path = run_dir / "thermal_analyze/thermal.json"
+    if thermal_path.is_file():
+        from .analysis import read_thermal
+        from .phonon.zt import device_check, unavailable
+        try:
+            thermal, _ = read_thermal(thermal_path)
+            manifest["thermal_zt"] = device_check(
+                run_dir / "junction_analyze/results.json", run_dir / "thermal_fc/geometry.in",
+                thermal["temperature_K"], thermal_result=thermal_path)
+        except (OSError, ValueError, TypeError) as exc:
+            manifest["thermal_zt"] = unavailable("device_mapping_missing", str(exc))
     # 2026-12-09 (C2): 预算若已生成，报告 0.3 节分两栏呈现；未生成时显式标"未做"。
     manifest["uncertainty"] = _uncertainty_summary(run_dir)
     # 2026-12-09 (C10)：评估层级——查到了哪一层，不表达好坏。
@@ -874,8 +889,7 @@ def _thermal_section(lines: list[str], man: Mapping[str, Any]) -> None:
 
     lines.append("> ⚠️ **几何不可比**：热导器件是 Au(111) 3×3 周期板（~%d 原子，"
                  "含 %d 层 lead），电子六阶段链的器件是金字塔团簇（另一次计算）。"
-                 "`G_ph` 与 `G/G0` 来自**两套几何**，不可并列比较；`ZT_total` 只是"
-                 "把两者各自的数拼起来的**参考量**，不构成对该结的热电结论。"
+                 "`G_ph` 与 `G/G0` 来自**两套几何**，不可并列比较或拼接为同一器件的 ZT。"
                  % (int(data["n_atoms"]), int(round(data["n_lead_atoms"] / 9 or 1))))
     lines.append("")
     lines.append("| 量 | 值 |")
@@ -883,14 +897,13 @@ def _thermal_section(lines: list[str], man: Mapping[str, Any]) -> None:
     lines.append("| G_ph (pW/K) | %s |" % _fmt(data.get("g_ph_pw_per_k"), "%.4f"))
     lines.append("| G_Q (pW/K) | %s |" % _fmt(data.get("g_quantum_pw_per_k"), "%.4f"))
     lines.append("| 有效通道数 N_eff | %s |" % _fmt(data.get("n_channels_effective"), "%.4f"))
-    zt = data.get("zt") or {}
-    if zt.get("available"):
-        lines.append("| k_e (pW/K) | %s |" % _fmt(zt.get("k_e_pW_per_K"), "%.4f"))
-        lines.append("| ZT_electronic | %s |" % _fmt(zt.get("zt_electronic"), "%.6f"))
-        lines.append("| ZT_total（参考） | %s |" % _fmt(zt.get("zt_total"), "%.6f"))
-    else:
-        lines.append("| ZT_total | 不可得（%s） |"
-                     % _cell(zt.get("reason") or "无电子结果"))
+    from .phonon.zt import device_check
+    zt = man.get("thermal_zt") or device_check(
+        path.parent.parent / "junction_analyze/results.json",
+        path.parent.parent / "thermal_fc/geometry.in", data["temperature_K"], thermal_result=path)
+    lines.append("| ZT_total | 不可得（%s：%s） |" % (zt["reason_code"], _cell(zt["reason"])))
+    if data["zt"].get("legacy_reference"):
+        lines.extend(["", "> 历史组合值仅保留在读取结果的 `zt.legacy_reference`，未作为同器件 ZT 使用。"])
     band_top = float(data.get("band_top_meV", 19.5))
     spectrum = data.get("spectrum") or {}
     energies = [float(v) for v in spectrum.get("energy_meV") or []]
@@ -913,11 +926,14 @@ def _thermal_section(lines: list[str], man: Mapping[str, Any]) -> None:
     if omitted:
         lines.append("| 舍弃的器件–非主层耦合最大绝对值 (eV/Å²) | 左 %s，右 %s |"
                      % (_fmt(omitted.get("left"), "%.3e"), _fmt(omitted.get("right"), "%.3e")))
-    modes = data.get("imaginary_modes") or {}
-    worst = modes.get("worst_cm1")
-    lines.append("| 虚频 | %d 个（最差 %s cm⁻¹） |"
-                 % (int(modes.get("count", 0)),
-                    "—" if worst is None else "%.2f" % float(worst)))
+    from .phonon.checks import imaginary_mode_count
+    modes = data.get("imaginary_modes")
+    count = imaginary_mode_count(modes)
+    if count is None:
+        lines.append("| 虚频 | 未核实（计数或容限缺失、无效或冲突） |")
+    else:
+        lines.append("| 虚频 | %d 个（最差 %s cm⁻¹，容限 %.0f cm⁻¹） |"
+                     % (count, _fmt(modes.get("worst_cm1"), "%.2f"), modes["tolerance_cm1"]))
     lines.append("| 温度 (K) | %s |" % _fmt(data.get("temperature_K"), "%.1f"))
     lines.append("| 能量网格 | %s meV（η=%s meV） |"
                  % (_fmt(data.get("energy_step_meV"), "%.3f"),
@@ -1615,20 +1631,32 @@ def generate_report(target: Any, *, run_id: str | None = None,
                     spec: Mapping[str, Any] | None = None,
                     force: bool = False,
                     include_checks: bool = False,
+                    checks: str | Path | None = None,
+                    preview: bool = False,
                     system: str | None = None,
                     state: RunState | None = None,
                     stages: Iterable[str] | None = None) -> dict:
     """生成 ``<run>/manifest.json`` + ``<run>/report.md``。
 
+    传入 ``checks`` 或 ``preview=True`` 时仅返回 SIESTA 报告，不写入源目录。
     ``force=False`` 时逐文件跳过已存在者（外部 run 的文件不动），原因记入
     ``skipped``。返回 ``{ok, run_id, manifest_path, report_path, manifest,
     report, written, skipped}``。
     """
     run_dir, _config = _run_dir_of(target)
-    layout = RunLayout(run_dir).ensure()
+    preview = preview or checks is not None
+    if preview and (force or not (run_dir / "state.json").is_file()):
+        raise ValueError("只读报告需要含 state.json 的运行目录，且不能与 --force 合用")
     manifest = build_manifest(target, run_id=run_id, spec=spec, state=state,
                               stages=stages, include_checks=include_checks,
-                              system=system)
+                              system=system, checks=checks)
+    if preview:
+        if manifest.get("backend") != "transiesta":
+            raise ValueError("只读分项报告仅支持 TranSIESTA 运行")
+        return {"ok": True, "run_id": manifest["run_id"], "manifest_path": None,
+                "report_path": None, "manifest": manifest, "report": render_report(manifest),
+                "written": [], "skipped": [], "stale_manifest": None, "warnings": []}
+    layout = RunLayout(run_dir).ensure()
     skipped: list[dict] = []
     written: list[str] = []
     warnings: list[str] = []
@@ -1638,7 +1666,8 @@ def generate_report(target: Any, *, run_id: str | None = None,
         # These are derived reports. Reuse only the same verified output chain,
         # including its current run status, protocol and requested checks.
         comparable = ("backend", "state", "stages", "stage_issues", "contacts", "scf",
-                      "transport", "warnings", "provenance", "verdict")
+                      "transport", "kconv", "checks", "original_verdict",
+                      "warnings", "provenance", "verdict")
         if layout.manifest_path.is_file() and not existing:
             stale_reason = "SIESTA manifest 无法解析"
         elif existing and any(existing.get(k) != manifest.get(k) for k in comparable):
@@ -1655,6 +1684,8 @@ def generate_report(target: Any, *, run_id: str | None = None,
             stale_reason = "旧 manifest 未记录判据指纹"
         elif previous_sha != current_sha:
             stale_reason = "判据实现已变化（judgment.sha256 不匹配）"
+        elif existing.get("thermal_zt") != manifest.get("thermal_zt"):
+            stale_reason = "电子与声子同器件证据变化"
         elif include_checks and not (
                 isinstance(existing.get("verdict"), dict)
                 and existing["verdict"].get("physics_verdict")):

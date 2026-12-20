@@ -7,6 +7,7 @@ from ..errors import StageError
 from ..state import RunLayout, now_iso
 from ..uncertainty_report import load_uncertainty, render_uncertainty_section
 from . import get_stage
+from .checks import LABELS, collect
 from .io import read_json
 from .workflow import check_outputs, stage_protocol
 
@@ -15,15 +16,12 @@ def _kconv(run_dir):
     path = Path(run_dir) / "kconv.json"
     if not path.is_file():
         return None
-    data = read_json(path)
-    if data.get("schema") != "smj.siesta-kconv.v1":
-        raise StageError("kconv.json 的 schema 不受支持")
-    if not isinstance(data.get("passed"), bool):
-        raise StageError("kconv.json 缺少 passed 判定")
-    return data
+    from .kconv import verified
+    return verified(path, run_dir)
 
 
 def _physics_verdict(scf, kconv):
+    """Legacy two-axis reduction only; never use it to assign a physical verdict."""
     screening = (scf or {}).get("screening")
     if not isinstance(screening, dict):
         screening = {}
@@ -46,7 +44,7 @@ def _verdict_reason(scf, kconv):
     return "横向 k 点收敛证据尚未生成"
 
 
-def evidence(run_dir, state, config=None):
+def evidence(run_dir, state, config=None, *, checks=None):
     layout = RunLayout(run_dir)
     issues = {}
     detail = {}
@@ -80,9 +78,10 @@ def evidence(run_dir, state, config=None):
                 if contacts.get("passed") is not True:
                     raise StageError("最终接触或电极匹配未通过")
             elif name == "transiesta_scf":
-                scf = read_json(paths["scf.json"])
-                if scf.get("open_boundary_converged") is not True:
+                saved = read_json(paths["scf.json"])
+                if saved.get("open_boundary_converged") is not True:
                     raise StageError("缺少开放边界自洽收敛记录")
+                scf = saved
             elif name == "junction_analyze":
                 saved = read_json(paths["results.json"])
                 if saved.get("backend") != "transiesta" or saved.get("contacts") != contacts:
@@ -90,18 +89,30 @@ def evidence(run_dir, state, config=None):
                 result = saved
         except (StageError, OSError, ValueError) as exc:
             issues[name] = str(exc)
-    kconv = None
-    try:
-        kconv = _kconv(run_dir)
-    except (StageError, OSError, ValueError) as exc:
-        issues["kconv"] = str(exc)
+    rows, kconv = collect(run_dir, scf, result, checks)
+    for row in rows:
+        if row["axis"] in ("screening", "thermal_window", "fermi_quadrature"):
+            name, file = (("transiesta_scf", "scf.json") if row["axis"] == "screening"
+                          else ("junction_analyze", "results.json"))
+            row["file"] = str(layout.artifact(name, file))
+            hashes = detail.get(name, {}).get("outputs_sha256") or {}
+            row["evidence_sha256"] = next((d for k, d in hashes.items() if Path(k).name == file), None)
+            row["temperature_K"] = (result or {}).get("temperature_K")
+            source = "transiesta_scf" if row["axis"] == "screening" else "tbtrans_te"
+            row["sources"] = {"current": {"run_dir": str(Path(run_dir).resolve()),
+                                          "job_id": detail.get(source, {}).get("job_id")}}
+    original = (result or {}).get("physical_verdict")
+    # A numerical agreement is not a physical verdict. Missing historical
+    # verdicts stay explicitly missing, with a conservative display fallback.
+    verdict = original if original in ("passed", "failed", "inconclusive") else "inconclusive"
     return {"stages": detail, "issues": issues, "contacts": contacts, "scf": scf,
             "transport": result, "dscf": dscf, "kconv": kconv,
-            "physics_verdict": _physics_verdict(scf, kconv)}
+            "checks": rows, "original_verdict": original, "physics_verdict": verdict}
 
 
-def manifest(run_dir, state, config, rid, spec, run_spec, provenance, include_checks, warnings):
-    audit = evidence(run_dir, state, config)
+def manifest(run_dir, state, config, rid, spec, run_spec, provenance, include_checks, warnings,
+             *, checks=None):
+    audit = evidence(run_dir, state, config, checks=checks)
     issues = audit["issues"]
     verdict = {"engineering_passed": not issues, "physics_verdict": audit["physics_verdict"],
                "errors": len(issues), "warnings": len((audit["transport"] or {}).get("warnings", []))}
@@ -111,6 +122,7 @@ def manifest(run_dir, state, config, rid, spec, run_spec, provenance, include_ch
                                                 "first_incomplete": next(iter(issues), None)},
             "stages": audit["stages"], "stage_issues": issues, "contacts": audit["contacts"],
             "scf": audit["scf"], "transport": audit["transport"], "dscf": audit["dscf"],
+            "checks": audit["checks"], "original_verdict": audit["original_verdict"],
             "kconv": audit["kconv"], "uncertainty": load_uncertainty(run_dir),
             "warnings": warnings, "verdict": verdict if include_checks else None}
 
@@ -134,6 +146,40 @@ def _screening_text(screening):
     return "；".join(parts)
 
 
+def _render_checks(lines, data):
+    lines.extend(["", "## 分项数值检查", "",
+                  "电导检查仅适用于所列温度的 G/G₀，不推及 S 或 Kₑ。未评估不等于通过。",
+                  "", "| 检查 | 状态 | 观测与判据 |", "|---|---|---|"])
+    for row in data["checks"]:
+        axis, value = row["axis"], row["observed"]
+        detail = row.get("reason") or "—"
+        if axis == "screening" and value is not None and row["tolerance"] is not None:
+            detail = (f"最外两层最大绝对偏差 {value['max_abs_outer_delta_e']:.4g} e，"
+                      f"容差 {row['tolerance']:.4g} e")
+        elif axis == "thermal_window" and value is not None:
+            detail = f"覆盖率 {value:.6g}，下限 {row['tolerance']['minimum']:.4g}"
+        elif axis == "fermi_quadrature" and value is not None:
+            limit = row["tolerance"]
+            detail = (f"权重比 {value['ratio']:.6g}（1 ± {limit['abs_ratio_minus_one']:.3g}），"
+                      f"一阶矩 {value['first_moment_kbt']:.3g} kBT"
+                      f"（绝对值 ≤ {limit['abs_first_moment_kbt']:.3g} kBT）")
+        elif "grids" in row and row["status"] != "invalid":
+            names = " → ".join(Path(s["run_dir"]).name for s in row["sources"].values())
+            change = "参考电导为零" if value is None else f"ΔG/G = {100 * value:+.4f}%"
+            label = (" → ".join(map(str, row["layers"])) + " 层" if "layers" in row
+                     else ", ".join(row["meshes"]))
+            detail = (f"{names}（{label}），{row['temperature_K']:g} K，"
+                      f"{change}，容差 {100 * row['tolerance']:g}%")
+        detail = detail.replace("|", "\\|").replace("\n", " ")
+        lines.append(f"| {LABELS[axis]} | **{row['status']}** | {detail} |")
+    if any(r["axis"] == "thickness" and r["status"] == "failed" for r in data["checks"]):
+        lines.extend(["", "> **不能声称厚度收敛**：这对固定接触器件未通过厚度检查。"
+                      "其他轴的通过不能抵消此项；不据此判定其他厚度或材料机制。"])
+    if data.get("verdict"):
+        original = data.get("original_verdict") or "未记录（按 inconclusive 展示）"
+        lines.extend(["", f"原始物理判定：**{original}**。上述检查不会改写历史判定。"])
+
+
 def render(data):
     lines = [f"# {data['run_id']} 零偏压电子输运报告", "",
              "计算路线为 SIESTA → TranSIESTA → TBtrans。", ""]
@@ -150,6 +196,13 @@ def render(data):
         issue = data["stage_issues"].get(name, "已核对")
         lines.append(f"| {name} | {entry['status']} | {entry['job_id'] or '—'} | {issue} |")
     contacts = data["contacts"] or {}
+    change = contacts.get("fixed_geometry")
+    if change:
+        lines.extend(["", "## 固定接触几何的电极厚度测试", "",
+                      f"每侧 Au 由 {change['source_layers']} 层改为 {change['target_layers']} 层。"
+                      "仅调整远端电极层，当前厚度未重新弛豫。",
+                      f"保留原子的最大坐标还原误差为 {change['max_coordinate_error_A']:.3g} Å。",
+                      f"来源几何 SHA-256 为 `{change['source_geometry_sha256']}`。"])
     if contacts.get("contacts"):
         lines.extend(["", "## 最终接触结构", "",
                       "| 电极 | 形貌 | 初始位点 | 最终位点 | 锚点编号 | 配位数 |",
@@ -213,19 +266,22 @@ def render(data):
     else:
         lines.append("本次计算缺少完整、可核实的阶段记录。")
     kconv = data.get("kconv")
-    if kconv:
+    if kconv and not data.get("checks"):
         left, right = kconv["base"], kconv["refined"]
         metric = kconv["metrics"]["G_over_G0"]
         relative = metric.get("relative_change")
         relative_text = "n/a" if relative is None else f"{100.0 * relative:+.3f}%"
-        lines.extend(["", "## 横向 k 点收敛", "",
+        meshes = ", ".join(kconv.get("refined_meshes", []))
+        lines.extend(["", "## 横向 k 点收敛", "", f"加密网格 {meshes}", "",
                       "| 网格 | G/G₀ | E_F (eV) |", "|---|---:|---:|",
                       f"| {left.get('name', left['run'])} | {left['G_over_G0']:.10g} | {left['fermi_eV']:.9f} |",
                       f"| {right.get('name', right['run'])} | {right['G_over_G0']:.10g} | {right['fermi_eV']:.9f} |",
                       "",
                       f"相对变化 {relative_text}，容差 {100.0 * kconv['tolerance']:.2f}%；"
                       f"判定 **{'passed' if kconv['passed'] else 'failed'}**。"])
-    if data.get("verdict"):
+    if data.get("checks"):
+        _render_checks(lines, data)
+    elif data.get("verdict"):
         verdict = data["verdict"]["physics_verdict"]
         if verdict == "passed":
             lines.extend(["", "数值判据（横向 k 点与屏蔽）通过；这不构成实验有效性证据。"])

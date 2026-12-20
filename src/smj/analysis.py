@@ -122,6 +122,31 @@ def resolve_te(path: str | Path) -> Path:
         "找不到 TE.dat：%s（试过 %s）" % (p, ", ".join(str(c) for c in candidates)))
 
 
+def transport_rows(run_dir, backend=None):
+    """Read relative eV and transmission per G0 from the native spectrum."""
+    from .junction.landauer import read_te_ordered
+    root = Path(run_dir)
+    table = root / "tbtrans_te/transmission.tsv"
+    result = root / "junction_analyze/results.json"
+    data = json.loads(result.read_bytes()) if result.is_file() else {}
+    backend = backend or data.get("backend")
+    if backend != "transiesta" and (backend or not table.is_file()):
+        source = resolve_te(root)
+        return source, read_te_ordered(source)[0]
+
+    import hashlib
+    import numpy as np
+    for path, expected in ((table, data.get("source_files", {}).get(table.name)),
+                           (table.with_name("spectrum.json"), data.get("spectrum_sha256"))):
+        if expected and hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+            raise ValueError(f"{path}: spectrum hash mismatch")
+    raw = np.loadtxt(table, ndmin=2)
+    if (raw.shape[1] not in (2, 3) or len(raw) < 2 or not np.isfinite(raw).all()
+            or np.any(raw[:, 1:] < 0) or np.any(np.diff(raw[:, 0]) <= 0)):
+        raise ValueError(f"{table}: invalid transmission")
+    return table, [(None, float(row[0]), float(row[1:].mean())) for row in raw]
+
+
 def _lookup(result: Mapping[str, Any], key: str) -> Any:
     """按参考值键取结果值；支持别名与 ``T(E_F)`` 这类派生键。"""
     target = REFERENCE_ALIASES.get(key, key)
@@ -731,6 +756,22 @@ def read_thermal(path: str | Path) -> tuple[dict, list[str]]:
     missing = [k for k in THERMAL_REQUIRED_KEYS if k not in data]
     if missing:
         raise ValueError("thermal.json 缺必需键: %s" % ", ".join(missing))
+    for key in ("n_atoms", "n_device_atoms", "n_lead_atoms", "n_k_points"):
+        if type(data[key]) is not int or data[key] <= 0:
+            raise ValueError(f"thermal.json 的 {key} 必须为正整数")
+    if data["n_atoms"] != data["n_device_atoms"] + data["n_lead_atoms"]:
+        raise ValueError("thermal.json 的 n_atoms 与器件及电极原子数不符")
+    for key in ("temperature_K", "band_top_meV", "eta_meV", "energy_step_meV", "g_quantum_pw_per_k"):
+        value = data[key]
+        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+            raise ValueError(f"thermal.json 的 {key} 必须为正且有限")
+    for key in ("acoustic_sum_residual", "acoustic_sum_relative_residual", "fc_asymmetry",
+                "g_ph_pw_per_k", "n_channels_effective"):
+        value = data.get(key)
+        if value is None and key in ("fc_asymmetry", "acoustic_sum_relative_residual"):
+            continue  # Legacy absolute ASR fallback and unavailable FC symmetry.
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            raise ValueError(f"thermal.json 的 {key} 必须为非负有限数值")
 
     warnings: list[str] = []
     extra = sorted(set(data) - set(THERMAL_REQUIRED_KEYS) - set(THERMAL_OPTIONAL_KEYS))
@@ -743,6 +784,8 @@ def read_thermal(path: str | Path) -> tuple[dict, list[str]]:
     absent = [k for k in THERMAL_SPECTRUM_KEYS if k not in spectrum]
     if absent:
         raise ValueError("thermal.json 的 spectrum 缺: %s" % ", ".join(absent))
+    if any(not isinstance(spectrum[k], list) for k in THERMAL_SPECTRUM_KEYS):
+        raise ValueError("thermal.json 的 spectrum 各列必须为数组")
     lens = {k: len(spectrum[k]) for k in THERMAL_SPECTRUM_KEYS}
     if len(set(lens.values())) != 1:
         raise ValueError("thermal.json 的 spectrum 三数组长度不一致: %r" % lens)
@@ -750,20 +793,23 @@ def read_thermal(path: str | Path) -> tuple[dict, list[str]]:
         raise ValueError("thermal.json 的 spectrum 至少要有 2 个能量点")
     for key in THERMAL_SPECTRUM_KEYS:
         for value in spectrum[key]:
-            if not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+            if type(value) not in (int, float) or not math.isfinite(float(value)):
                 raise ValueError("thermal.json 的 spectrum.%s 含非有限数值" % key)
     from .phonon.landauer import validate_spectrum
     _, transmission = validate_spectrum([v * 1.e-3 for v in spectrum["energy_meV"]],
                                         spectrum["transmission"])
     spectrum["transmission"] = transmission.tolist()
-    for key in ("g_ph_pw_per_k", "g_quantum_pw_per_k", "n_channels_effective"):
-        try:
-            number = float(data[key])
-        except (TypeError, ValueError) as exc:
-            raise ValueError("thermal.json 的 %s 不是数值" % key) from exc
-        if not math.isfinite(number):
-            raise ValueError("thermal.json 的 %s 非有限" % key)
-    if float(data["g_ph_pw_per_k"]) < 0.0:
-        raise ValueError("thermal.json 的 g_ph_pw_per_k 为负：%r"
-                         % data["g_ph_pw_per_k"])
+    # v1 sometimes combined different devices at equal temperature. Preserve
+    # the old block for audit, never as a usable result for report or review.
+    from .phonon.zt import unavailable
+    zt = data["zt"]
+    if not isinstance(zt, dict):
+        raise ValueError("thermal.json 的 zt 必须是对象")
+    if zt.get("available") or zt.get("zt_total") is not None:
+        reason = "历史组合 ZT 未核验同器件映射，不作本器件结果"
+        data["zt"] = unavailable("device_mapping_missing", reason, legacy_reference=zt)
+        warnings.append(reason)
+    else:
+        zt.update(available=False, zt_total=None)
+        zt.setdefault("reason_code", "device_mapping_missing")
     return data, warnings

@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..analysis import read_thermal
+from ..provenance import canonical_json, sha256_file, sha256_text
+from .checks import imaginary_mode_count
 from .environment import IDENTITY_KEYS, identity
 
 __all__ = [
@@ -89,8 +91,7 @@ class Comparison:
                 "temperature_K": record.payload.get("temperature_K"),
                 "eta_meV": record.payload.get("eta_meV"),
                 "energy_step_meV": record.protocol["energy_step_meV"],
-                "n_imaginary": (record.payload.get("imaginary_modes") or {}).get(
-                    "count"),
+                "n_imaginary": imaginary_mode_count(record.payload.get("imaginary_modes")),
                 "verdict": record.verdict,
             }
             for record in self.records
@@ -135,7 +136,10 @@ def load_run(path: Path, *, name: str | None = None) -> RunRecord:
     """读一个 run 的 ``thermal.json`` 与（若存在）``review.json`` 的热导判定。"""
     path = Path(path)
     thermal_path = path / "thermal_analyze" / "thermal.json"
+    digest = sha256_file(thermal_path)
     payload, _warnings = read_thermal(thermal_path)
+    if digest is None or digest != sha256_file(thermal_path):
+        raise ValueError(f"thermal.json 缺少可核验摘要或读取期间发生变化：{thermal_path}")
     record = RunRecord(name=name or path.name, path=path, payload=payload)
     environment_path = path / "thermal_analyze" / "environment.json"
     if environment_path.is_file():
@@ -150,7 +154,16 @@ def load_run(path: Path, *, name: str | None = None) -> RunRecord:
             review = json.loads(review_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             review = {}
-        thermal = review.get("thermal") or {}
+        thermal = review.get("thermal") if isinstance(review, dict) else None
+        if not isinstance(thermal, dict):
+            return record
+        # Legacy negative findings remain caveats, never certification. Reject
+        # all explicitly mismatched reviews, including stale failures.
+        if (thermal.get("thermal_sha256") != digest
+                and ("thermal_sha256" in thermal or thermal.get("verdict") == "passed")):
+            record.verdict = "inconclusive"
+            record.inconclusive = ["thermal_review_unbound"]
+            return record
         record.verdict = thermal.get("verdict")
         record.failed = list(thermal.get("failed") or [])
         record.inconclusive = list(thermal.get("inconclusive") or [])
@@ -169,6 +182,17 @@ def compare(records: list[RunRecord]) -> Comparison:
         if len(values) > 1:
             mismatches[key] = ["%s: %s" % (", ".join(names), raw)
                                for raw, names in values.items()]
+    # Equal mean spacing is necessary, but not sufficient. Avoid counting a
+    # known step mismatch twice in the protocol diff.
+    if "energy_step_meV" not in mismatches:
+        grids = {}
+        for record in records:
+            grid = record.payload["spectrum"]["energy_meV"]
+            fingerprint = sha256_text(canonical_json([float(x) for x in grid]))
+            grids.setdefault(fingerprint, []).append(record.name)
+        if len(grids) > 1:
+            mismatches["energy_grid_meV"] = [
+                f"{', '.join(names)}: SHA-256 {digest}" for digest, names in grids.items()]
 
     # 环境单独比：它不属于"协议"，因为环境差异往往不是选择而是意外
     # （换了 numpy、换了 aims 二进制）。但差异同样能让 G_ph 变几个百分点，
@@ -193,6 +217,8 @@ def compare(records: list[RunRecord]) -> Comparison:
 def render_markdown(result: Comparison) -> str:
     """把比较结果渲染成 markdown：协议警告在前，结果表在后。"""
     lines = ["## 声子热导比较", ""]
+    if any("thermal_review_unbound" in record.inconclusive for record in result.records):
+        lines.extend(["> 审查摘要缺失或与当前 thermal.json 不符，未沿用原判定。请重新审查。", ""])
     if not result.consistent:
         lines.append("> **协议不一致**：下面这些字段在不同 run 之间取值不同。"
                      "跨协议的 `G_ph` 不能直接横向比较（见方案 D15），"

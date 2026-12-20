@@ -480,6 +480,7 @@ def _needs_gaussian_check(config: Any) -> bool:
 
 
 def _siesta_binaries(result, config, stage, transport, timeout):
+    from .siesta.execution import COMPUTE, resources
     from .siesta.io import VERSION
     from .siesta.stages import MODULE
     from .transport import LocalTransport
@@ -491,11 +492,18 @@ def _siesta_binaries(result, config, stage, transport, timeout):
             transport = LocalTransport()
         prefix = ("set -e; module load " + shlex.quote(MODULE)
                   + "; ulimit -s unlimited; command -v mpirun >/dev/null; ")
+        specs = [resources(config, s) for s in COMPUTE if stage in (s, None)]
         if config.mode == "slurm-ssh":
-            prefix += ("command -v sbatch >/dev/null; scontrol show partition "
-                       + shlex.quote(config.cluster.partition) + " >/dev/null; ")
+            prefix += "command -v sbatch >/dev/null; "
+            for partition in sorted({spec["partition"] for spec in specs}):
+                prefix += "scontrol show partition " + shlex.quote(partition) + " >/dev/null; "
         # Both executables' -v mode prints build information and exits before input processing.
         names = ["siesta", "tbtrans"] if stage is None else ["tbtrans" if stage == "tbtrans_te" else "siesta"]
+        if any(r["solver"] or r["bind"] != "none" for r in specs):
+            prefix += "command -v python3 >/dev/null; "
+        need_gpu = any(r["solver"] == "elpa-gpu" for r in specs)
+        if need_gpu:
+            prefix += "command -v nvidia-smi >/dev/null; "
         for name in names:
             command = "bash -lc " + shlex.quote(prefix + f"{name} -v")
             probe = transport.run(command, timeout=timeout)
@@ -505,6 +513,10 @@ def _siesta_binaries(result, config, stage, transport, timeout):
                 result.add("error", "siesta_binary_invalid",
                            f"{name} -v 未确认版本 {VERSION} 或作业环境不可用",
                            detail=output.strip()[-500:])
+                return
+            if name == "siesta" and need_gpu and not re.search(
+                    r"(?im)ELPA GPU support:\s*nvidia-gpu\b", output):
+                result.add("error", "siesta_binary_invalid", "SIESTA 未确认 NVIDIA ELPA 支持")
                 return
             if name == "tbtrans" and not re.search(r"(?im)^\s*NetCDF-4 support\s*$", output):
                 result.add("error", "siesta_binary_invalid", "TBtrans 编译信息未确认 NetCDF-4 support")
@@ -557,6 +569,13 @@ def _siesta_preflight(result, config, stage, transport, *, elements, check_struc
                                                       stage="siesta_junction_relax")
                 if stage in molecule_only:
                     result.add("info", "siesta_geometry_ok", "已核对原始分子和锚点编号", anchors=anchors)
+                elif config.siesta.get("fixed_geometry_from"):
+                    from .siesta.stages import JunctionRelax
+                    geometry, report = JunctionRelax().fixed_geometry(ctx, lead)
+                    change = report["fixed_geometry"]
+                    result.add("info", "siesta_geometry_ok", "已核对固定接触几何及远端 Au 层调整",
+                               anchors=anchors, atoms=len(geometry["elements"]),
+                               source_layers=change["source_layers"], target_layers=change["target_layers"])
                 else:
                     strip = ec.strip_thiol_h
                     if strip is None:
@@ -585,8 +604,11 @@ def _siesta_preflight(result, config, stage, transport, *, elements, check_struc
         _cluster_check(result, config, transport, require_remote=require_remote, timeout=timeout)
         if check_resources:
             try:
-                directives = slurm_directives(ctx, stage or "molecule_opt")
-                result.add("info", "siesta_resources", "已核对阶段的 Slurm 参数", directives=directives)
+                for key in ([stage] if stage else SIESTA_STAGE_ORDER):
+                    if key != "junction_analyze":
+                        directives = slurm_directives(ctx, key)
+                        result.add("info", "siesta_resources", f"已核对 {key} 的 Slurm 参数",
+                                   directives=directives)
             except SmjError as exc:
                 result.add("error", "siesta_resources_invalid", str(exc))
             result.notes.append("SIESTA 使用配置的 Slurm 资源，没有经过标定的运行时长估计")

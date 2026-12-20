@@ -1,0 +1,13 @@
+# Minimal synthetic reference: two tips and two three-atom Au faces.
+atom 0 0 0 S
+atom 1.8 0 0 C
+atom 3.2 0 0 C
+atom 5 0 0 S
+atom -2.4 0 0 Au
+atom 7.6 0 0 Au
+atom -5 0 0 Au
+atom -5 2.8 0 Au
+atom -5 1.4 2.42487 Au
+atom 10 0 0 Au
+atom 10 2.8 0 Au
+atom 10 1.4 2.42487 Au

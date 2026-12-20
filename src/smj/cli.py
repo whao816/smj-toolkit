@@ -10,10 +10,15 @@
     smj status    查看 state.json 与阶段状态
     smj report    生成人读报告（调用 smj.report）
     smj analyze   透射谱 / Landauer 分析（调用 smj.analysis）
+    smj response  只读导出冻结谱温度、化学势响应与逐 k 电导贡献
+    smj series    从显式清单核验协议，分析分布、配对、长度衰减和结构响应
+    smj analysis-report  汇总 A1–C2 产物为独立可追溯科研报告
     smj pdos      分组 PDOS（按 atom list 投影到 α/β，与 T(E) 同能量轴）
     smj plot      按统一版式画 T(E) 图（调用 smj.plotting）
     smj audit     本地一致性检查（自包含，不依赖远端）
     smj review    结构复核（调用 smj.review）
+    smj contacts  规划单侧姿态或接触矩阵（不提交）/ 只读核对左右接触
+    smj sensitivity 敏感性扫描：只展开变体与资源估计（不提交）
     smj verify    安装自检（依赖 / 模板 / 阶段模块）
 
 约定：
@@ -34,6 +39,7 @@ import importlib
 import inspect
 import json
 import re
+import shlex
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -448,8 +454,10 @@ def cmd_init(args: argparse.Namespace) -> int:
     print("已写入配置: %s" % path)
     print("下一步:")
     print("  1) 准备分子结构 %s（或改 molecule.xyz 指向真实文件）" % args.xyz)
-    print("  2) smj plan -c %s" % path)
-    print("  3) smj run -c %s --dry-run   # 只生成输入，不提交" % path)
+    config_arg = shlex.quote(str(path))
+    print("  2) smj plan -c %s" % config_arg)
+    print("  3) 默认 FHI-aims 优化需先配置 cluster.species_dir 指向本地元素基组目录")
+    print("  4) smj run -c %s --dry-run   # 只生成输入，不提交" % config_arg)
     return EXIT_OK
 
 
@@ -646,7 +654,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
     ]
     _print_table(("#", "stage", "kind", "script", "depends", "status", "input"), table)
     if next_stage:
-        print("\n下一步: smj run --from %s -c %s" % (next_stage, args.config))
+        print("\n下一步: smj run --from %s -c %s" % (next_stage, shlex.quote(str(args.config))))
     else:
         print("\n全部阶段已完成。")
     return EXIT_OK
@@ -821,10 +829,19 @@ def cmd_thermal_compare(args: argparse.Namespace) -> int:
 def cmd_siesta_kconv(args: argparse.Namespace) -> int:
     """Compare two collected TranSIESTA runs on different transverse k meshes."""
     from .siesta.kconv import compare, render_markdown
+    return _siesta_comparison(args, compare, render_markdown)
 
+
+def cmd_siesta_thickness(args: argparse.Namespace) -> int:
+    """Compare a thickness variant with the run supplying its contact geometry."""
+    from .siesta.thickness_compare import compare, render_markdown
+    return _siesta_comparison(args, compare, render_markdown)
+
+
+def _siesta_comparison(args, compare, render_markdown):
     try:
         payload = compare(args.base, args.refined, tolerance=args.tolerance)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, SmjError) as exc:
         print("错误: %s" % exc, file=sys.stderr)
         return EXIT_FAILED
     markdown = render_markdown(payload)
@@ -849,7 +866,7 @@ def cmd_siesta_kconv(args: argparse.Namespace) -> int:
 
 
 def cmd_electrode_compare(args: argparse.Namespace) -> int:
-    """有限簇 vs 半无限：只读对比 E_F 处 G/G0 与协议口径。"""
+    """有限簇 vs 半无限：只读对比积分电导、费米点透射率与协议。"""
     from .electrode_compare import compare, render_markdown
 
     try:
@@ -879,18 +896,41 @@ def cmd_electrode_compare(args: argparse.Namespace) -> int:
 
 
 def cmd_contacts_plan(args: argparse.Namespace) -> int:
-    """接触矩阵：只写计划，不提交任何作业。"""
+    """两种计划都不执行；单侧初猜不能用作可运行的扫描清单。"""
     from .siesta.contacts import (build_contact_plan, parse_heights, parse_motifs,
                                  parse_sites, render_plan, write_contact_plan)
 
     try:
+        config = _load_config(args)
+        if config.transport.backend == "aitranss":
+            from .contact_poses import build_pose_plan, write_pose_plan
+
+            if not args.poses or any(v is not None for v in (args.motif, args.height, args.site, args.side)):
+                raise ValueError("aitranss 必须显式提供 --poses，不能混用 --motif/--height/--site/--side")
+            plan = build_pose_plan(config, args.poses, max_variants=args.max_variants)
+            manifest = write_pose_plan(plan, args.out, run_dir=config.run_dir)
+            if args.json:
+                _emit_json(dict(plan, ok=True, manifest=str(manifest)))
+            elif not args.quiet:
+                print(f"{plan['side']} 侧 {len(plan['candidates'])} 个初猜，非完整结，未提交：{manifest}")
+            return EXIT_OK
+        if args.poses is not None:
+            raise ValueError("transiesta 不接受 --poses；请使用 --motif 和 --height")
+        if args.motif is None or args.height is None:
+            message = "transiesta 必须提供 --motif 和 --height"
+            if args.json:
+                _emit_json({"ok": False, "error": message})
+            print(message, file=sys.stderr)
+            return 2  # retain the existing missing-argument exit code
         plan = build_contact_plan(
             Path(args.config), motifs=parse_motifs(args.motif),
             heights=parse_heights(args.height),
             sites=parse_sites(args.site) if args.site else None,
-            side=args.side, out_dir=Path(args.out), max_variants=args.max_variants)
+            side=args.side or "both", out_dir=Path(args.out), max_variants=args.max_variants)
         manifest = write_contact_plan(plan)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, SmjError) as exc:
+        if args.json:
+            _emit_json({"ok": False, "error": str(exc)})
         print("错误: %s" % exc, file=sys.stderr)
         return EXIT_FAILED
     if args.json:
@@ -906,12 +946,25 @@ def cmd_contacts_plan(args: argparse.Namespace) -> int:
 
 def cmd_contacts_compare(args: argparse.Namespace) -> int:
     """只读对照：intended vs achieved 接触状态 + 电导 + 协议指纹。"""
+    if args.records_only:
+        from .contact_records import build_contact_records, write_contact_records
+
+        data = build_contact_records(args.paths)
+        markdown = write_contact_records(data, args.out, args.json_out)
+        if args.json:
+            _emit_json(data)
+        elif not args.quiet and not args.out:
+            print(markdown)
+        return EXIT_OK if data["ok"] else EXIT_FAILED
+
     from .siesta.contacts import compare_runs, gather, render_compare
 
     try:
         records = gather([Path(item) for item in args.paths])
         result = compare_runs(records)
     except (OSError, ValueError) as exc:
+        if args.json:
+            _emit_json({"ok": False, "error": str(exc)})
         print("错误: %s" % exc, file=sys.stderr)
         return EXIT_FAILED
     markdown = render_compare(result)
@@ -929,6 +982,37 @@ def cmd_contacts_compare(args: argparse.Namespace) -> int:
     if args.json:
         _emit_json(result)
     elif not args.out:
+        print(markdown)
+    return EXIT_OK
+
+
+def cmd_sensitivity_plan(args: argparse.Namespace) -> int:
+    """敏感性扫描：只展开变体、估资源，不提交任何作业。"""
+    from .scan import parse_axis
+    from .sensitivity import plan_sensitivity, render_plan
+
+    axes = [parse_axis(item) for item in args.axis]
+    try:
+        payload = plan_sensitivity(Path(args.config), axes, Path(args.out),
+                                   max_variants=args.max_variants)
+    except (OSError, ValueError) as exc:
+        print("错误: %s" % exc, file=sys.stderr)
+        return EXIT_FAILED
+    markdown = render_plan(payload)
+    if args.out_dir:
+        target = Path(args.out_dir)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(markdown + "\n", encoding="utf-8", newline="\n")
+        print("已写 %s" % target)
+    if args.json_out:
+        target = Path(args.json_out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(_jsonable(payload), ensure_ascii=False, indent=2) + "\n",
+                          encoding="utf-8", newline="\n")
+        print("已写 %s" % target)
+    if args.json:
+        _emit_json(payload)
+    elif not args.out_dir:
         print(markdown)
     return EXIT_OK
 
@@ -1249,7 +1333,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     _print_table(("stage", "status", "job_id", "elapsed", "note"), table)
     if state.first_incomplete():
         print("\n下一步: smj run --from %s -c %s"
-              % (state.first_incomplete(), args.config))
+              % (state.first_incomplete(), shlex.quote(str(args.config))))
     return EXIT_OK
 
 
@@ -1276,6 +1360,11 @@ def _report_blocked(data: Mapping[str, Any]) -> bool:
     verdict = manifest.get("verdict") if isinstance(manifest, Mapping) else None
     if not isinstance(verdict, Mapping):
         return bool(data.get("error"))
+    if isinstance(manifest, Mapping) and manifest.get("backend") == "transiesta":
+        for row in manifest.get("checks", []):
+            if row["status"] in ("failed", "invalid") or (
+                    row.get("requested") and row["status"] == "not_assessed"):
+                return True
     if verdict.get("error"):
         return True
     if verdict.get("physics_verdict") == "failed":
@@ -1288,20 +1377,33 @@ def _report_blocked(data: Mapping[str, Any]) -> bool:
 
 
 def cmd_report(args: argparse.Namespace) -> int:
-    config = _load_config(args)
+    if args.checks is not None and args.no_checks:
+        raise ValueError("--checks 不能与 --no-checks 合用")
+    preview = args.run_dir is not None or args.checks is not None
+    config = Path(args.run_dir) if args.run_dir is not None else _load_config(args)
     module = _optional_module(_AUX_MODULES["report"][0], "report（报告生成）")
     func = _find_callable(module, _AUX_MODULES["report"][1])
-    result = _invoke(func, config, force=args.force,
-                     include_checks=not args.no_checks)
+    try:
+        result = _invoke(func, config, force=args.force, checks=args.checks, preview=preview,
+                         include_checks=not args.no_checks)
+    except SmjError as exc:
+        if preview and args.json:
+            _emit_json({"ok": False, "error": str(exc)})
+        raise
     data = _as_mapping(result)
     ok = _truthy_ok(data)
     if args.json:
-        _emit_json(data)
+        if preview:
+            print(json.dumps(_jsonable(data), ensure_ascii=False, indent=2, allow_nan=False))
+        else:
+            _emit_json(data)
+    elif preview:
+        print(data["report"])
     else:
         _print_mapping(data, title="report: %s" % config.name)
     if getattr(args, "strict", False) and _report_blocked(data):
         if not args.json:
-            _error("判定未通过：报告已写出，但 --strict 要求退出码非 0")
+            _error("判定或请求的数值检查未通过，--strict 要求退出码非 0")
         return EXIT_FAILED
     return EXIT_OK if ok else EXIT_FAILED
 
@@ -1370,6 +1472,130 @@ def cmd_pdos(args: argparse.Namespace) -> int:
     if (result.get("plot") or {}).get("path"):
         print("  图: %s" % result["plot"]["path"])
     return EXIT_OK
+
+
+def cmd_features(args: argparse.Namespace) -> int:
+    from .features import build_features, export, successful
+
+    data = build_features(args.response, args.window_ev, center_ev=args.center_ev, epsilon_ev=args.epsilon_ev,
+                          response_sha256=args.response_sha256, series=args.series)
+    target = export(data, args.out, plot=args.plot)
+    ok = successful(data, args.strict)
+    if args.json:
+        _emit_json(dict(data, ok=ok, out=str(target)))
+    elif not args.quiet:
+        stats = data["summary"]
+        print(f"{stats['usable_sources']} 条可用来源，{stats['unique_spectra']} 份不同谱；"
+              f"逐窗、逐通道共 {stats['interior_candidates']} 个内部候选，"
+              f"{stats['resolved_pairs']} 个可分辨间距。输出：{target}")
+        for issue in data["issues"] + data.get("series_issues", []):
+            print(f"{issue.get('source_id')}: {issue['code']} — {issue['reason']}", file=sys.stderr)
+    return EXIT_OK if ok else EXIT_FAILED
+
+
+def cmd_evidence(args: argparse.Namespace) -> int:
+    from .c2 import build_evidence, export_evidence, successful
+
+    data = build_evidence(args.manifest)
+    target = export_evidence(data, args.out, plot=args.plot)
+    ok = successful(data, args.strict)
+    if args.json:
+        _emit_json(dict(data, ok=ok, out=str(target)))
+    elif not args.quiet:
+        summary = data["summary"]
+        print(f"C2：{summary['ok_sources']} 条完整、{summary['partial_sources']} 条部分、"
+              f"{summary['invalid_sources']} 条无效；PDOS {summary['pdos_ok']} 条；"
+              f"分区 {summary['spin_partition_ok']} 条。输出：{target}")
+        for issue in data["issues"]:
+            print(f"{issue.get('source_id', 'batch')}: {issue['code']} — {issue['reason']}",
+                  file=sys.stderr)
+    return EXIT_OK if ok else EXIT_FAILED
+
+
+def cmd_track(args: argparse.Namespace) -> int:
+    from .feature_tracking import build_tracking, successful
+    from .siesta.io import dump
+
+    data = build_tracking(args.features, args.series, kind=args.kind, max_shift_ev=args.max_shift_ev)
+    target = Path(args.out).resolve()
+    if target.exists() and (not target.is_dir() or any(target.iterdir())):
+        raise ValueError(f"--out 必须是新目录或空目录：{target}")
+    target.mkdir(parents=True, exist_ok=True)
+    dump(target / "tracking.json", data)
+    ok = successful(data, args.strict)
+    if args.json:
+        _emit_json(dict(data, ok=ok, out=str(target)))
+    elif not args.quiet:
+        print(f"追踪 {data['summary']['complete_tracks']} 条完成、"
+              f"{data['summary']['interrupted_tracks']} 条中断。输出：{target}")
+        for issue in data["issues"]:
+            print(f"{issue['code']}: {issue['reason']}", file=sys.stderr)
+    return EXIT_OK if ok else EXIT_FAILED
+
+
+def cmd_series_compare(args: argparse.Namespace) -> int:
+    from .series import build_series, export, successful
+
+    data = build_series(args.manifest)
+    target = export(data, args.out, plot=args.plot)
+    ok = successful(data, args.strict)
+    if args.json:
+        _emit_json(dict(data, ok=ok, out=str(target)))
+    elif not args.quiet:
+        summary = data["summary"]
+        print(f"计划 {summary['planned']} 条，{summary['flow']['eligible']} 条纳入 "
+              f"{summary['group_count']} 组。输出：{target}")
+        if "analysis" in summary:
+            a = summary["analysis"]
+            print(f"{a['product']}：可用 {a['usable']}/{a['requested']} 条。")
+            for result in data.get("pair_comparisons", []):
+                if result["conclusion"] == "contact_dependent":
+                    print("不同接触层的配对排序翻转，结果依赖接触。")
+        for issue in data["issues"]:
+            print(f"{issue['member_id']}: {issue['code']} — {issue['reason']}", file=sys.stderr)
+    return EXIT_OK if ok else EXIT_FAILED
+
+
+def cmd_response(args: argparse.Namespace) -> int:
+    from .response import build_response, export, successful
+
+    data = build_response(args.runs, checks=args.checks, temperatures_k=args.temperatures_k,
+                          delta_mu_ev=args.delta_mu_ev, k_resolved=args.k_resolved)
+    target = export(data, args.out, plot=args.plot)
+    ok = successful(data, args.strict)
+    if args.json:
+        _emit_json(dict(data, ok=ok, out=str(target)))
+    elif not args.quiet:
+        stats = data["summary"]
+        print(f"可复算 {stats['usable_sources']}/{stats['source_count']} 条来源，"
+              f"{stats['unique_spectra']} 份不同谱，{len(data['rows'])} 行响应。输出：{target}")
+        paths = {s["source_id"]: s["run_dir"] for s in data["sources"]}
+        for issue in data["issues"]:
+            point = (f" [{issue['temperature_K']:g} K, Δμ={issue['delta_mu_eV']:g} eV]"
+                     if "temperature_K" in issue else "")
+            print(f"{paths[issue['source_id']]}{point}: {issue['code']} — {issue['reason']}", file=sys.stderr)
+    return EXIT_OK if ok else EXIT_FAILED
+
+
+def cmd_analysis_report(args: argparse.Namespace) -> int:
+    """C3/F07：只读汇总已生成的 A1–C2 分析产物。"""
+    from .analysis_report import build_report
+
+    try:
+        data = build_report(args.manifest, out=args.out, plot=args.plot, strict=args.strict)
+    except SmjError as exc:
+        if args.json:
+            _emit_json({"ok": False, "error": str(exc)})
+        raise
+    if args.json:
+        _emit_json(data)
+    elif not args.quiet:
+        summary = data["summary"]
+        print(f"C3 报告：{summary['status']}，{summary['claim_count']} 条结论，"
+              f"{summary['missing_input_count']} 个输入缺口。输出：{data['out']}")
+        for issue in data.get("issues", []):
+            print(f"{issue.get('code')}: {issue.get('reason')}", file=sys.stderr)
+    return EXIT_OK if data.get("ok") else EXIT_FAILED
 
 
 def cmd_analyze(args: argparse.Namespace) -> int:
@@ -1815,23 +2041,23 @@ def cmd_lead_fc(args: argparse.Namespace) -> int:
 
     try:
         if args.export:
-            written = assets_mod.export_lead_fc(args.export)
+            written = assets_mod.export_lead_fc(args.export, args.source)
             if args.json:
                 print(json.dumps({"exported": [str(p) for p in written]},
                                  ensure_ascii=False, indent=2))
             else:
                 for path in written:
                     print("已导出: %s" % path)
-                print("在 smj.yaml 里用 thermal.lead_fc 指向该目录即可替换随包资产。")
+                print("在 smj.yaml 里用 thermal.lead_fc 指向该目录。")
             return 0
-        info = assets_mod.lead_fc_info()
         if args.json:
+            info = assets_mod.lead_fc_info(args.source)
             print(json.dumps(info, ensure_ascii=False, indent=2, default=str))
         else:
-            for line in assets_mod.describe_lines():
+            for line in assets_mod.describe_lines(args.source):
                 print(line)
         return 0
-    except (FileNotFoundError, ValueError, OSError) as exc:
+    except (TypeError, ValueError, OSError, EOFError, OverflowError) as exc:
         print("错误: %s" % exc, file=sys.stderr)
         return 1
 
@@ -2218,13 +2444,98 @@ def build_parser() -> argparse.ArgumentParser:
     report = subparsers.add_parser(
         "report", help="生成人读报告（report.md）",
         description="调用 smj.report；需要已 collect 的结果。")
-    _add_common(report)
+    _add_common(report, with_config=False)
+    source = report.add_mutually_exclusive_group()
+    source.add_argument("-c", "--config", default=DEFAULT_CONFIG_NAME, metavar="PATH",
+                        help="配置文件路径（默认 %s）" % DEFAULT_CONFIG_NAME)
+    source.add_argument("--run-dir", metavar="DIR",
+                        help="只读预览 TranSIESTA 归档，不加载当前目录的配置")
+    report.add_argument("--checks", metavar="YAML",
+                        help="按 smj.checks-input.v1 核验 k 点和厚度；仅输出预览，不改写运行目录")
     report.add_argument("--force", action="store_true", help="覆盖已存在的报告")
     report.add_argument("--no-checks", action="store_true",
                         help="不计算物理判据（默认会算并写入 manifest.verdict）")
     report.add_argument("--strict", action="store_true",
                         help="判定失败/被阻断时退出码为 1（默认只要报告写成功就是 0）")
     report.set_defaults(handler=cmd_report)
+
+    response = subparsers.add_parser(
+        "response", help="只读导出双后端热电响应（JSON / CSV）",
+        description="只读复算零偏压冻结谱；默认用各自归档温度、Δμ=0。化学势偏移不代表实际门电压。")
+    _add_common(response, with_config=False)
+    response.add_argument("runs", metavar="RUN", nargs="+", help="含 state.json 的单次运行目录")
+    response.add_argument("--out", required=True, metavar="DIR", help="输入目录外的新目录或空目录")
+    response.add_argument("--checks", metavar="YAML", help="核验 TranSIESTA 的横向 k 点及厚度证据")
+    response.add_argument("--temperatures-k", metavar="K,...", help="非负温度列表（K），如 0,250,300")
+    response.add_argument("--delta-mu-ev", metavar="EV,...", help="相对原 E_F 的偏移，如 --delta-mu-ev=-0.1,0,0.1")
+    response.add_argument("--k-resolved", action="store_true", help="从已采集 TBtrans NetCDF 导出 k_contributions.csv")
+    response.add_argument("--plot", action="store_true", help="另写总通道对照图、响应曲线或二维图")
+    response.add_argument("--strict", action="store_true", help="存在缺项或数值检查未通过时写出诊断并返回 1")
+    response.set_defaults(handler=cmd_response)
+
+    analysis_report = subparsers.add_parser(
+        "analysis-report", help="汇总 A1–C2 产物为独立可追溯科研报告",
+        description=("读取显式 C3 清单，回链 response/series/features/C2/tracking 的 JSON、"
+                     "CSV、原始谱、作业号和摘要。只读、不回取、不覆盖输入 run 的 report.md "
+                     "或 manifest.json；标量总谱不足以自动推出整流、干涉机制、局域电流或本征通道数。"))
+    _add_common(analysis_report, with_config=False)
+    analysis_report.add_argument("manifest", metavar="YAML", help="smj.analysis-report-input.v1 清单")
+    analysis_report.add_argument("--out", required=True, metavar="DIR", help="新目录或空目录")
+    analysis_report.add_argument("--plot", action="store_true", help="按来源、协议和连续段绘制响应、G–S 或结构–谱联图")
+    analysis_report.add_argument("--strict", action="store_true",
+                                 help="任一必需输入不可用或降级时写出报告并返回 1")
+    analysis_report.set_defaults(handler=cmd_analysis_report)
+
+    features = subparsers.add_parser(
+        "features", help="只读测量候选峰谷、谱不对称性与热窗口贡献",
+        description="回读 response.json 的原始零偏压谱。能量相对原 E_F，不随 Δμ 移动；不自动归因。")
+    _add_common(features, with_config=False)
+    features.add_argument("response", metavar="RESPONSE", help="smj.response.v1 的 response.json")
+    features.add_argument("--window-ev", required=True, action="append", metavar="LOW,HIGH",
+                          help="例如 --window-ev=-0.5,0.5；可重复，重叠能窗独立报告")
+    features.add_argument("--center-ev", metavar="EV", help="指定 E₀−E_F，需同时给出 ε")
+    features.add_argument("--epsilon-ev", metavar="EV", help="谱不对称两侧的正偏移 ε")
+    features.add_argument("--response-sha256", metavar="SHA256", help="固定上游响应文件摘要")
+    features.add_argument("--series", metavar="SERIES", help="限同源 series.json 中合格成员及对应条件的 total")
+    features.add_argument("--out", required=True, metavar="DIR", help="输入运行目录外的新目录或空目录")
+    features.add_argument("--plot", action="store_true", help="按来源和通道另写线性谱及热窗口占比图")
+    features.add_argument("--strict", action="store_true", help="请求量缺失、样本排除或数值检查失败时先写诊断再返回 1")
+    features.set_defaults(handler=cmd_features)
+
+    evidence = subparsers.add_parser(
+        "evidence", help="C2 证据联图：透射、PDOS、自旋和可选特征追踪",
+        description="按显式 C2 清单只读绑定 response、PDOS、本征自旋和 Hirshfeld 分区；缺证据保留 T(E) 与原因，不回取。")
+    _add_common(evidence, with_config=False)
+    evidence.add_argument("manifest", metavar="YAML", help="smj.c2-input.v1 清单")
+    evidence.add_argument("--out", required=True, metavar="DIR", help="输入运行目录外的新目录或空目录")
+    evidence.add_argument("--plot", action="store_true", help="另写同能量轴 T/PDOS/自旋/分区图")
+    evidence.add_argument("--strict", action="store_true", help="PDOS、分区或追踪证据缺失时先写诊断再返回 1")
+    evidence.set_defaults(handler=cmd_evidence)
+
+    track = subparsers.add_parser(
+        "track", help="沿系列几何坐标追踪 C1 的峰或谷",
+        description="按实际几何坐标排序，只匹配同类最近候选；缺帧、近简并或超出位移上限时中断。")
+    _add_common(track, with_config=False)
+    track.add_argument("features", metavar="FEATURES", help="smj.features.v1 的 features.json")
+    track.add_argument("series", metavar="SERIES", help="smj.series.v1 的 series.json")
+    track.add_argument("--kind", choices=("peak", "dip"), default="dip", help="追踪峰或谷（默认 dip）")
+    track.add_argument("--max-shift-ev", type=float, default=.1, metavar="EV",
+                       help="相邻帧候选的最大能量移动（默认 0.1 eV）")
+    track.add_argument("--out", required=True, metavar="DIR", help="新目录或空目录")
+    track.add_argument("--plot", action="store_true", help="保留接口；C2 当前仅输出 JSON")
+    track.add_argument("--strict", action="store_true", help="中断任一轨迹时返回 1")
+    track.set_defaults(handler=cmd_track)
+
+    series = subparsers.add_parser("series", help="只读分析指定构型系列")
+    series_subs = series.add_subparsers(dest="series_command", required=True, metavar="ACTION")
+    compare = series_subs.add_parser("compare", help="协议分组、G–S 分布、定向配对、长度衰减与结构响应",
+        description="核对同条件 total 响应和实际接触。清单可声明 pair、长度定义和单位、扭角原子或位移参考面，不补跑。")
+    _add_common(compare, with_config=False)
+    compare.add_argument("manifest", metavar="YAML", help="smj.series-input.v1 清单，路径相对清单目录")
+    compare.add_argument("--out", required=True, metavar="DIR", help="输入运行目录外的新目录或空目录")
+    compare.add_argument("--plot", action="store_true", help="另写分布图和所请求的有效配对、拟合或分段响应图")
+    compare.add_argument("--strict", action="store_true", help="排除、缺值或请求的比较不可用时先写诊断再返回 1")
+    compare.set_defaults(handler=cmd_series_compare)
 
     analyze = subparsers.add_parser(
         "analyze", help="透射谱 / Landauer 分析",
@@ -2409,11 +2720,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     lead_fc = subparsers.add_parser(
         "lead-fc", help="查看/导出声子热导用的电极力常数资产",
-        description=("声子 NEGF 需要一份 Au(111) 半无限电极的力常数。它由一次"
-                     "体相有限位移得到（3x3x6 层、Gamma、54 个 SCF），与分子无关，"
-                     "所以随包发布一份。--show 看身份，--export 导出后可用 "
-                     "thermal.lead_fc 指向自己的版本。"))
+        description=("公开版不附电极力常数。用 --source 指定自备文件，--show 核对身份，"
+                     "--export 复制到空目录，thermal.lead_fc 指向资产目录或元数据。"))
     _add_common(lead_fc, with_config=False)
+    lead_fc.add_argument("--source", metavar="PATH", help="已有资产目录或 lead_fc.json")
     lead_fc.add_argument("--show", action="store_true", help="打印资产身份（默认动作）")
     lead_fc.add_argument("--export", metavar="DIR", default=None,
                          help="把资产复制到 DIR（生成 lead_fc.npy + lead_fc.json）")
@@ -2453,32 +2763,44 @@ def build_parser() -> argparse.ArgumentParser:
                            help="未通过容差时返回非零退出码")
     kconv_cmd.set_defaults(handler=cmd_siesta_kconv)
 
+    thickness = subparsers.add_parser(
+        "siesta-thickness", help="核对固定接触几何下两种电极厚度的输运结果",
+        description="从原始 TBtrans 谱复算电导，验证接触几何、电极、采样与屏蔽。")
+    _add_common(thickness, with_config=False)
+    thickness.add_argument("base", metavar="REFERENCE", help="参考厚度的输运任务目录")
+    thickness.add_argument("refined", metavar="VARIANT", help="调整远端层数后的输运任务目录")
+    thickness.add_argument("--tolerance", type=float, default=0.01, help="电导相对变化容差，默认 1%%")
+    thickness.add_argument("--out", metavar="FILE", help="写入 Markdown 对照表")
+    thickness.add_argument("--json-out", metavar="FILE", help="写入带来源摘要的 JSON")
+    thickness.add_argument("--strict", action="store_true", help="未通过时返回非零退出码")
+    thickness.set_defaults(handler=cmd_siesta_thickness)
+
     contacts = subparsers.add_parser(
-        "contacts", help="接触构型：规划合法矩阵（不提交）/ 对照已跑的 run",
-        description=("plan 只写变体配置与 scan.json，**不提交任何作业**；"
-                     "compare 只读各 run 的 intended/achieved 接触状态与电导。"
+        "contacts", help="单侧姿态或接触矩阵规划（不提交）/ 双侧实际接触核对",
+        description=("plan 只写 AIMS 单侧初猜或 SIESTA 接触矩阵，不提交任何作业；"
+                     "compare --records-only 只读两条路线的接触记录，不要求有输运结果。"
                      "位点迁移（migrated）与协议指纹不一致都会显式标注，"
                      "不给“最优接触”结论，也不改 physics verdict。"))
     contact_subs = contacts.add_subparsers(dest="contacts_command", required=True,
                                            metavar="ACTION")
     contact_plan = contact_subs.add_parser(
         "plan", help="展开合法的接触矩阵（只写计划）",
-        description=("把 motif×height（flat 还可加 site）展开成互相独立的变体配置；"
+        description=("AITRANSS 仅按 --poses 指定的单侧 Au–S 初猜写 poses.json。"
+                     "TranSIESTA 必须提供 --motif 与 --height，按矩阵展开配置；"
                      "--side both 时右电极接触整段复制自左电极。trimer/pyramid 要求"
                      "电极 in_plane 的 min(nx, ny) >= 2，--site 只对 flat 有效。"))
     _add_common(contact_plan)
-    contact_plan.add_argument("--motif", required=True, metavar="M1,M2",
-                              help="接触 motif：flat/adatom/trimer/pyramid")
-    contact_plan.add_argument("--height", required=True, metavar="H1,H2",
-                              help="锚点高度（Å），逗号分隔")
+    contact_plan.add_argument("--poses", metavar="YAML", help="仅 AIMS：显式单侧 Au–S 初猜清单，不生成运行配置")
+    contact_plan.add_argument("--motif", metavar="M1,M2", help="仅 TranSIESTA，必填：flat/adatom/trimer/pyramid")
+    contact_plan.add_argument("--height", metavar="H1,H2", help="仅 TranSIESTA，必填：锚点高度（Å），逗号分隔")
     contact_plan.add_argument("--site", default=None, metavar="S1,S2",
                               help="仅 flat 有效：top/bridge/fcc/hcp（缺省 top）")
-    contact_plan.add_argument("--side", choices=("left", "right", "both"), default="both",
-                              help="改哪一侧（默认 both：右电极镜像左电极）")
+    contact_plan.add_argument("--side", choices=("left", "right", "both"),
+                              help="仅 TranSIESTA：改哪一侧（默认 both：右电极镜像左电极）")
     contact_plan.add_argument("-o", "--out", default="scan", metavar="DIR",
                               help="输出目录（默认 scan/）")
     contact_plan.add_argument("--max-variants", type=int, default=32, metavar="N",
-                              help="变体上限（默认 32；每个变体是一次完整链）")
+                              help="显式姿态行数或矩阵变体上限（默认 32）")
     contact_plan.set_defaults(handler=cmd_contacts_plan)
 
     contact_compare = contact_subs.add_parser(
@@ -2489,17 +2811,46 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common(contact_compare, with_config=False)
     contact_compare.add_argument("paths", nargs="+", metavar="PATH",
                                  help="scan.json 或 run 目录")
+    contact_compare.add_argument("--records-only", action="store_true",
+                                 help="只读显式运行目录的双侧接触证据，不分组、不要求电导（双后端）")
     contact_compare.add_argument("--out", metavar="FILE", default=None,
                                  help="把 markdown 表写到文件（默认打印到 stdout）")
     contact_compare.add_argument("--json-out", metavar="FILE", default=None,
                                  help="把对照结果写到 JSON")
     contact_compare.set_defaults(handler=cmd_contacts_compare)
 
+    sensitivity = subparsers.add_parser(
+        "sensitivity", help="敏感性扫描：只展开变体与资源估计（不提交）",
+        description=("plan 只接受 C11 参数分类表里标为 scannable 的数值/收敛轴，"
+                     "写 scan.json / sensitivity.json / plan.md，**不提交任何作业**。"
+                     "frozen_with_source（温度、电极厚度协议、基组档位等）会被拒绝并"
+                     "给出依据；物理收敛轴会标注“不是数值噪声”。"))
+    sensitivity_subs = sensitivity.add_subparsers(dest="sensitivity_command",
+                                                  required=True, metavar="ACTION")
+    sensitivity_plan = sensitivity_subs.add_parser(
+        "plan", help="展开敏感性变体（只写计划）",
+        description=("每个 --axis 形如 section.key=v1,v2（列表值用 "
+                     "[a,b,c]，如 transport.energy_window=[-1,0.005,1],[-2,0.005,2]）。"
+                     "变体数超过 --max-variants 时直接拒绝。"))
+    _add_common(sensitivity_plan)
+    sensitivity_plan.add_argument("--axis", action="append", required=True,
+                                  metavar="KEY=V1,V2",
+                                  help="敏感性轴（可重复）；只接受 scannable 键")
+    sensitivity_plan.add_argument("-o", "--out", default="sensitivity", metavar="DIR",
+                                  help="计划输出目录（默认 sensitivity/）")
+    sensitivity_plan.add_argument("--max-variants", type=int, default=32, metavar="N",
+                                  help="变体上限（默认 32；每个变体是一次完整链）")
+    sensitivity_plan.add_argument("--out-md", dest="out_dir", metavar="FILE", default=None,
+                                  help="把 markdown 计划写到文件（默认打印到 stdout）")
+    sensitivity_plan.add_argument("--json-out", metavar="FILE", default=None,
+                                  help="把计划写到 JSON")
+    sensitivity_plan.set_defaults(handler=cmd_sensitivity_plan)
+
     electrode_compare = subparsers.add_parser(
         "electrode-compare",
         help="有限簇 vs 半无限电极：只读对比 G/G0 与协议",
         description=("读两个 run 的 run_spec.json + junction_analyze/results.json，"
-                     "比较 E_F 处 G/G0（=T(E_F)）与协议字段。背板/电极表示不同"
+                     "分别比较积分电导 G(T)/G0、单点透射率 T(E_F) 与协议字段。背板/电极表示不同"
                      "时结论自动降为“仅定性”，不给实验对照结论，也不改判定。"))
     _add_common(electrode_compare, with_config=False)
     electrode_compare.add_argument(

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+import math
 import json
 import os
 import re
@@ -35,7 +36,7 @@ LEGACY_ANALYSIS = "junction_analyze/analysis.json"
 #: 判「收敛」的默认阈值：相邻两档相对变化 < 5%。
 DEFAULT_TOL = 0.05
 #: 对照表里关心的量（与 analysis.json / demo-reference.json 同名）。
-METRICS = ("S_uV_per_K", "log10_G_over_G0_like", "ZT_electronic", "k_e_pW_per_K")
+METRICS = ("S_uV_per_K", "log10_G_over_G0_like", "ZT_electronic", "k_e_pW_per_K", "G_over_G0")
 #: 需要绝对化的路径键：变体目录与基线目录不同，相对路径会解析到错误位置。
 PATH_KEYS = ("molecule.xyz", "cluster.species_dir", "paths.species_defaults",
              "paths.species_dir", "paths.templates")
@@ -49,13 +50,22 @@ class ScanError(ValueError):
 
 
 def typed(text: str) -> object:
-    """把命令行里的字符串还原成 bool/int/float/None/str。"""
+    """把命令行里的字符串还原成 bool/int/float/None/str，支持 ``[a,b,c]`` 列表。
+
+    列表值用于 ``transport.energy_window`` 这类三元组轴；括号/引号里的逗号
+    不会被当成取值分隔符（见 :func:`_split_values`）。
+    """
     raw = text.strip()
     low = raw.lower()
     if low in ("true", "false"):
         return low == "true"
     if low in ("none", "null"):
         return None
+    if raw[:1] in ("[", "{") or (len(raw) >= 2 and raw[0] in ("'", '"') and raw[-1] == raw[0]):
+        try:
+            return yaml.safe_load(raw)
+        except yaml.YAMLError:
+            pass
     for cast in (int, float):
         try:
             return cast(raw)
@@ -64,15 +74,51 @@ def typed(text: str) -> object:
     return raw
 
 
+def _split_values(text: str) -> list[str]:
+    """按顶层逗号切分取值；``[...]``/``{...}`` 与引号内部不切。"""
+    parts: list[str] = []
+    buffer: list[str] = []
+    depth = 0
+    quote: str | None = None
+    for char in text:
+        if quote is not None:
+            buffer.append(char)
+            if char == quote:
+                quote = None
+            continue
+        if char in ("'", '"'):
+            quote = char
+            buffer.append(char)
+            continue
+        if char in "[{(":
+            depth += 1
+            buffer.append(char)
+            continue
+        if char in "]})":
+            depth = max(0, depth - 1)
+            buffer.append(char)
+            continue
+        if char == "," and depth == 0:
+            parts.append("".join(buffer))
+            buffer = []
+            continue
+        buffer.append(char)
+    parts.append("".join(buffer))
+    return [part.strip() for part in parts if part.strip()]
+
+
 def parse_axis(text: str) -> tuple[str, list[object]]:
-    """``electrode.nlayers=3,4,5`` → ``("electrode.nlayers", [3, 4, 5])``。"""
+    """``electrode.nlayers=3,4,5`` → ``("electrode.nlayers", [3, 4, 5])``。
+
+    取值可以是列表：``transport.energy_window=[-1,0.005,1],[-2,0.005,2]``。
+    """
     if "=" not in text:
         raise ScanError("轴必须写成 section.key=v1,v2,…，收到 %r" % text)
     key, values = text.split("=", 1)
     key = key.strip()
     if not key or "." not in key:
         raise ScanError("轴名必须是 section.key 形式，收到 %r" % key)
-    parsed = [typed(part) for part in values.split(",") if part.strip()]
+    parsed = [typed(part) for part in _split_values(values)]
     if not parsed:
         raise ScanError("轴 %s 没有取值" % key)
     seen: list[object] = []
@@ -109,7 +155,10 @@ def variant_name(index: int, values: dict[str, object]) -> str:
     pieces = ["v%03d" % index]
     for key, value in values.items():
         leaf = key.split(".")[-1]
-        shown = "None" if value is None else str(value)
+        if isinstance(value, (list, tuple)):
+            shown = "-".join(str(item) for item in value)
+        else:
+            shown = "None" if value is None else str(value)
         # 目录里塞完整路径太长，只留末段；完整值记在 scan.json 里。
         shown = shown.replace("\\", "/").rstrip("/").split("/")[-1] or "root"
         pieces.append("%s-%s" % (leaf, shown))
@@ -137,6 +186,13 @@ def _absolute(value: object, base_dir: Path) -> object:
 
 
 def _absolutize(config: dict, base_dir: Path) -> None:
+    siesta = config.get("siesta") or {}
+    for key in ("electrode_reuse", "reuse_relax_from", "reuse_scf_from", "fixed_geometry_from"):
+        if siesta.get(key):
+            siesta[key] = _absolute(siesta[key], base_dir)
+    pseudos = siesta.get("pseudopotentials") or {}
+    for element, path in pseudos.items():
+        pseudos[element] = _absolute(path, base_dir)
     for key in PATH_KEYS:
         value = get_path(config, key)
         if value is None:
@@ -257,6 +313,13 @@ def _same_path(left: object, right: object) -> bool:
         return False
 
 
+def _canonical(value: object) -> object:
+    """把 tuple/list 归一成 list，便于比对配置回读值与计划值。"""
+    if isinstance(value, (list, tuple)):
+        return [_canonical(item) for item in value]
+    return value
+
+
 def _verify_variant(plan: dict, variant: dict, config: object, config_path: Path) -> None:
     """回读自检：轴真的写进了配置、路径真的存在、没有未知字段。"""
     unknown = [warning for warning in config.warnings if "未知字段" in warning]
@@ -276,11 +339,20 @@ def _verify_variant(plan: dict, variant: dict, config: object, config_path: Path
         if isinstance(expected, str):
             same = _same_path(stored, expected) or _same_path(parsed, expected)
         else:
-            same = stored == expected or parsed == expected
+            expected_canonical = _canonical(expected)
+            same = (_canonical(stored) == expected_canonical
+                    or _canonical(parsed) == expected_canonical)
         if not same:
             raise ScanError("变体 %s 的轴 %s 实际解析为 %r，与计划值 %r 不一致"
                             % (variant["name"], key, stored, planned))
     base = yaml.safe_load(Path(plan["base"]).read_text(encoding="utf-8")) or {}
+    for element, path in ((base.get("siesta") or {}).get("pseudopotentials") or {}).items():
+        if config.resolve(config.siesta["pseudopotentials"][element]) != Path(_absolute(path, base_dir)):
+            raise ScanError("变体赝势路径改变: %s" % element)
+    for key in ("electrode_reuse", "reuse_relax_from", "reuse_scf_from", "fixed_geometry_from"):
+        raw = (base.get("siesta") or {}).get(key)
+        if raw and config.resolve(config.siesta[key]) != Path(_absolute(raw, base_dir)):
+            raise ScanError("变体复用路径改变: %s" % key)
     base_xyz = get_path(base, "molecule.xyz")
     xyz = getattr(config, "molecule_xyz", lambda: None)()
     if xyz is not None and not Path(xyz).is_file() and base_xyz:
@@ -393,9 +465,17 @@ def _slice_change(prev: dict | None, nxt: dict | None) -> dict:
     worst = 0.0
     for metric in METRICS:
         old, new = before["values"].get(metric), after["values"].get(metric)
-        if old is None or new is None:
+        if old is None and new is None:
             continue
-        rel = _relative(float(new), float(old))
+        if old is None or new is None or isinstance(old, bool) or isinstance(new, bool):
+            return {"status": "incomplete", "metric": metric}
+        try:
+            a, b = float(old), float(new)
+        except (TypeError, ValueError, OverflowError):
+            return {"status": "incomplete", "metric": metric}
+        if not (math.isfinite(a) and math.isfinite(b)):
+            return {"status": "incomplete", "metric": metric}
+        rel = _relative(b, a)
         detail[metric] = rel
         worst = max(worst, rel)
     if not detail:
@@ -410,7 +490,8 @@ def _merge_changes(prev_value: object, next_value: object, slices: list[dict],
         statuses = sorted({item["status"] for item in bad})
         return {"from": prev_value, "to": next_value,
                 "status": statuses[0] if len(statuses) == 1 else "incomplete",
-                "slices": len(slices), "problems": statuses}
+                "slices": len(slices), "problems": statuses,
+                "invalid_metrics": sorted({v["metric"] for v in bad if "metric" in v})}
     worst = max(item["worst_relative_change"] for item in slices)
     detail: dict[str, float] = {}
     for item in slices:
@@ -424,17 +505,21 @@ def compare_axis(axis: dict, rows: list[dict], tol: float) -> dict:
     """沿一条轴逐档比较，其余轴取值相同的行才配对（切片比较）。"""
     key = axis["key"]
     values = list(axis["values"])
-    groups: dict[tuple, dict[object, dict]] = {}
+
+    def token(value):
+        return json.dumps(value, sort_keys=True, ensure_ascii=False)
+
+    groups: dict[tuple, dict[str, dict]] = {}
     for row in rows:
         vals = row.get("values") or {}
         if key not in vals:
             continue
-        signature = tuple(sorted((name, value) for name, value in vals.items()
+        signature = tuple(sorted((name, token(value)) for name, value in vals.items()
                                  if name != key))
-        groups.setdefault(signature, {})[vals[key]] = row
+        groups.setdefault(signature, {})[token(vals[key])] = row
     changes: list[dict] = []
     for prev_value, next_value in zip(values, values[1:]):
-        slices = [_slice_change(by_value.get(prev_value), by_value.get(next_value))
+        slices = [_slice_change(by_value.get(token(prev_value)), by_value.get(token(next_value)))
                   for _, by_value in sorted(groups.items(), key=lambda item: str(item[0]))]
         if not slices:
             changes.append({"from": prev_value, "to": next_value, "status": "unmatched"})
@@ -462,6 +547,6 @@ def table(plan: dict, rows: list[dict]) -> str:
         cells.append(row["metrics"]["status"])
         for metric in METRICS:
             value = row["metrics"]["values"].get(metric)
-            cells.append("-" if value is None else "%.6g" % value)
+            cells.append("%.6g" % value if isinstance(value, (float, int)) else "-")
         lines.append(" | ".join(cells))
     return "\n".join(lines)

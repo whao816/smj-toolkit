@@ -9,8 +9,8 @@
 - 记录来源路径 + sha256（metadata provenance），不把文件内容塞进 wheel。
 
 库目录解析顺序：``electrode.library_dir``（或 ``SMJ_ELECTRODE_LIBRARY``）
-→ 本机常见安装路径 → ``mode=slurm-ssh`` 时经 ssh ``cat`` 取回并缓存到
-``<run>/electrodes/``。
+→ ``mode=slurm-ssh`` 时可从明确指定的远程目录取回并缓存到 ``<run>/electrodes/``。
+仅在未指定目录时探测本机通用安装路径，避免选中其他站点或其他版本的文件。
 """
 
 from __future__ import annotations
@@ -33,16 +33,9 @@ DEFAULT_CLUSTER = "fcc111.au.clusters.37_atoms/fcc111.cluster.natoms37.x1.aims"
 
 #: 没配 library_dir 时探测的本机位置（glob）。
 COMMON_LIBRARY_GLOBS: tuple[str, ...] = (
-    "/data/apps/src/fhi-aims*/src/aitranss/electrodes.library",
     "/opt/fhi-aims*/src/aitranss/electrodes.library",
     "~/fhi-aims*/src/aitranss/electrodes.library",
     "~/software/fhi-aims*/src/aitranss/electrodes.library",
-)
-
-#: 没有本地库、但集群上常见的位置（slurm-ssh 时经 ssh cat）。
-COMMON_LIBRARY_REMOTE: tuple[str, ...] = (
-    "/data/apps/src/fhi-aims.221103/src/aitranss/electrodes.library",
-    "/data/apps/src/fhi-aims*/src/aitranss/electrodes.library",
 )
 
 _ATOM_RE = re.compile(r"^\s*atom\s+(\S+)\s+(\S+)\s+(\S+)\s+([A-Za-z][A-Za-z]?)\s*$")
@@ -186,6 +179,7 @@ def _candidate_files(hint: str | None, relpath: str) -> list[Path]:
             out.append(base)
         else:
             out.append(base / relpath)
+        return out
     for pattern in COMMON_LIBRARY_GLOBS:
         for match in sorted(_glob.glob(os.path.expanduser(pattern))):
             out.append(Path(match) / relpath)
@@ -196,9 +190,6 @@ def _remote_candidates(hint: str | None, relpath: str) -> list[str]:
     out: list[str] = []
     if hint and hint.startswith("/"):
         out.append(hint.rstrip("/") + "/" + relpath)
-    for pattern in COMMON_LIBRARY_REMOTE:
-        # glob 交给 shell 展开（ssh 的远端 shell 会做），这里只拼好通配串。
-        out.append(pattern.rstrip("/") + "/" + relpath)
     return out
 
 

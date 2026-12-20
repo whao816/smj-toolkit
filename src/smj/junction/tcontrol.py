@@ -54,7 +54,7 @@ def vdw_line(vdw: str | None) -> str:
     """W0-5(AGD-2026-11-03-SMJ-HTP): 色散修正行 —— 缺省空串(输出与旧版逐字节一致)。
 
     `vdw_correction_hirshfeld` = Tkatchenko-Scheffler 色散修正(FHI-aims 221103 内建
-    TS 参数表, 不需要 species 块里写 vdw_params —— 2026-11-05 在 gpu1 上用 Au2 实测
+    TS 参数表, 不需要 species 块里写 vdw_params —— 2026-11-05 用 Au2 实测
     确认)。**它是后自洽的**: 只改总能量与力, 不改 KS 哈密顿量(实测同几何、开/关两跑
     的 SCF 总能之差恰等于 TS 修正项)。因此它影响的是**弛豫几何**, 不影响固定几何下的
     T(E)。传未知值一律 ValueError(fail-closed, 不静默忽略)。

@@ -75,7 +75,7 @@ class StageContext:
                     "molecule_opt",
                     "未指定分子结构：请在 smj.yaml 设 molecule.xyz，或传 --xyz <文件>")
             return None
-        if required and not path.exists():
+        if required and not path.is_file():
             raise StageBlocked("molecule_opt", "分子结构文件不存在: %s" % path, [str(path)])
         return path
 

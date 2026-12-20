@@ -362,7 +362,7 @@ class ThermalFCConfig:
     displacement: float = 0.01
     #: 冻结 lead 资产的截断半径(Å)。缺省使用资产值，显式指定时必须与资产一致。
     cutoff: float | None = None
-    #: Slurm 数组并发数。gpu1 是 64 核、每作业 8 核 → 上限 8（不是 16）。
+    #: Slurm 数组并发数。例如 64 核、每作业 8 核 → 上限 8（不是 16）。
     array_parallel: int = 8
     array_time_limit: str = "06:00:00"
     #: ``--mem``。实测 92 原子峰值 871.9 MB/task；12G×8=96G < 124.7G 物理内存。
@@ -409,12 +409,7 @@ class ThermalConfig:
     enabled: bool = False
     #: 计算温度(K)。``None`` = 继承 ``transport.temperature``（默认 300 K）。
     temperature_K: float | None = None
-    #: 电极力常数（lead FC）的位置。``"auto"`` = 用随包发布的 Au(111) 资产
-    #: （``smj.phonon.assets``），写路径（目录或 JSON）则覆盖它。
-    #:
-    #: 为什么默认给资产而不是要求先算一次：电极是金、与分子无关，那份力常数
-    #: 只需要算一次（3×3×6 层、Γ、54 个 SCF）。要重算或换成自己的版本，
-    #: 用 ``smj lead-fc --export DIR`` 导出后按本字段指过去。
+    #: 电极力常数（目录或 JSON）。auto 仅适用于已配备本地资产的安装。
     lead_fc: str | None = "auto"
     electrode: ThermalElectrodeConfig = field(default_factory=ThermalElectrodeConfig)
     fc: ThermalFCConfig = field(default_factory=ThermalFCConfig)
@@ -1236,7 +1231,8 @@ def load_config(path: str | Path | None = None) -> RunConfig:
         from .siesta.stages import DEFAULTS
         known = set(DEFAULTS) | {"electrode", "contact", "pseudopotentials", "basis",
                                  "tbtrans_kgrid", "electrode_reuse", "device_mixing_weight",
-                                 "reuse_relax_from", "reuse_scf_from", "dscf"}
+                                 "reuse_relax_from", "reuse_scf_from", "dscf", "stage_resources",
+                                 "tbtrans_gf", "fixed_geometry_from", "resource_profile"}
         unknown = config.siesta.keys() - known
         if unknown:
             raise ConfigError(f"未知 siesta 配置字段: {', '.join(sorted(unknown))}")

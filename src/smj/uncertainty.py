@@ -27,9 +27,9 @@ import math
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
-from .analysis import fermi_sensitivity, resolve_te, shifted_moments
+from .analysis import shifted_moments, transport_rows
 from .errors import SmjError
-from .junction.landauer import KB_EV_PER_K, read_te_ordered
+from .junction.landauer import KB_EV_PER_K, fermi_quadrature
 
 SCHEMA = "smj.uncertainty.v1"
 
@@ -251,12 +251,12 @@ def _log10_g(rows: Sequence[tuple], temperature: float) -> float:
 
 
 def log10_conductance(run_dir: str | Path, *, temperature: float = 300.0) -> float:
-    """run 目录 → ``log10(G/G0)``（读 ``TE.dat`` 后积分）。
+    """run 目录 → ``log10(G/G0)``（读原生谱后积分）。
 
     给 :mod:`smj.metamorphic` 用：跨模块只走公开函数，不导入 ``_log10_g``
     这种需要调用方先自己 resolve 的私有工具。
     """
-    rows, _order = read_te_ordered(resolve_te(run_dir))
+    _, rows = transport_rows(run_dir)
     return _log10_g(rows, temperature)
 
 
@@ -314,19 +314,20 @@ def _variant_metric(path: Any, metric: str) -> float | None:
 # 各轴
 # --------------------------------------------------------------------------- #
 def _term_fermi(
-    te_path: Path, temperature: float, alignment_ev: float,
+    rows: Sequence[tuple], temperature: float, alignment_ev: float,
 ) -> dict[str, Any]:
     name = "fermi_alignment"
-    try:
-        payload = fermi_sensitivity(
-            te_path, temperature=temperature, shift_ev=alignment_ev)
-    except (SmjError, OSError, ValueError) as exc:
-        return {"name": name, "class": "A", "status": "not_assessed",
-                "reason": "E_F 灵敏度诊断失败：%s" % exc}
-    if payload.get("status") != "ok":
-        return {"name": name, "class": "A", "status": "not_assessed",
-                "reason": "透射谱欠分辨，d log10G/dE_F 不可信"}
-    slope = payload.get("dlog10G_dEf_per_eV")
+    if not math.isfinite(alignment_ev) or alignment_ev <= 0:
+        raise ValueError("alignment uncertainty must be positive")
+    plus, minus = (shifted_moments(rows, temperature, delta)
+                   for delta in (alignment_ev, -alignment_ev))
+    quad = fermi_quadrature(rows, temperature)
+    step = quad["min_step_in_window_ev"]
+    if (quad.get("ratio") is None or abs(quad["ratio"] - 1) > .02
+            or not step or step > KB_EV_PER_K * temperature or
+            any(abs(m["coverage"] - 1) > .01 or m["L0"] <= 0 for m in (plus, minus))):
+        return _term_absent(name, "透射谱欠分辨或能量窗不足", "A")
+    slope = (math.log10(plus["L0"]) - math.log10(minus["L0"])) / (2 * alignment_ev)
     if slope is None or not math.isfinite(float(slope)):
         return {"name": name, "class": "A", "status": "not_assessed",
                 "reason": "d log10G/dE_F 非有限"}
@@ -340,7 +341,7 @@ def _term_fermi(
         "detail": {
             "slope_dlog10G_per_eV": slope,
             "input_uncertainty_ev": alignment_ev,
-            "inversion": payload.get("inversion") or [],
+            "inversion": [],
         },
     }
 
@@ -382,13 +383,17 @@ def _term_grid(rows: Sequence[tuple], temperature: float) -> dict[str, Any]:
                                 "求积误差需成对 run，不在此项"}}
 
 
-def _term_kpoints(path: Any | None) -> dict[str, Any]:
+def _term_kpoints(path, run_dir, temperature, baseline) -> dict[str, Any]:
     name = "k_points"
     if path is None:
         return {"name": name, "class": "A", "status": "not_assessed",
                 "reason": "没有 k 点收敛数据（smj siesta-kconv）；该 run 未做 k 网格加密"}
     try:
-        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+        from .siesta.kconv import verified
+        payload = verified(path, run_dir)
+        if (payload["refined"]["identity"]["temperature_K"] != temperature
+                or not math.isclose(payload["refined"]["G_over_G0"], 10 ** baseline)):
+            raise ValueError("温度或基线电导不匹配")
         base = float(payload["base"]["G_over_G0"])
         refined = float(payload["refined"]["G_over_G0"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -403,12 +408,37 @@ def _term_kpoints(path: Any | None) -> dict[str, Any]:
             "method": detail["method"], "u": detail["u"], "detail": detail}
 
 
+def _basis_protocol(path, temperature):
+    spec = json.loads((Path(path) / "run_spec.json").read_bytes())
+    cfg = spec["config"]
+    molecule = dict(cfg["molecule"])
+    molecule.pop("xyz", None)
+    xyz = spec["molecule"]["sha256"]
+    if not xyz or cfg["transport"]["temperature"] != temperature:
+        raise ValueError("missing molecule or wrong temperature")
+    basis = molecule.pop("opt_basis")
+    if not basis or cfg["transport"].get("backend", "aitranss") != "aitranss":
+        raise ValueError("expected an AIMS basis variant")
+    return (xyz, molecule, cfg["electrode"], cfg["transport"], cfg.get("siesta")), basis
+
+
 def _term_basis(
-    variants: Sequence[Any], baseline: float,
+    variants: Sequence[Any], baseline: float, run_dir, temperature,
 ) -> dict[str, Any]:
     name = "basis_set"
     entries = []
     for item in variants:
+        try:
+            protocol, basis = _basis_protocol(run_dir, temperature)
+            other, changed = _basis_protocol(item, temperature)
+            if protocol != other or basis == changed:
+                continue
+            result = json.loads((Path(item) / "junction_analyze/results.json").read_bytes())
+            if (result["temperature_K"] != temperature
+                    or result.get("backend", "aitranss") not in ("aims", "aitranss")):
+                continue
+        except (OSError, KeyError, TypeError, ValueError, AttributeError):
+            continue
         value = _variant_metric(item, METRIC)
         if value is None:
             continue
@@ -417,7 +447,7 @@ def _term_basis(
                         "protocol_sha256": _protocol_of(item)})
     if not entries:
         return {"name": name, "class": "B", "status": "not_assessed",
-                "reason": "没有可读的基组变体目录（--variant light/tight）"}
+                "reason": "缺少可核验的同体系、同温度、仅基组变化的变体（--variant light/tight）"}
     deltas = [entry["delta_log10"] for entry in entries]
     return {
         "name": name,
@@ -450,10 +480,9 @@ def budget(
 
     ``variants`` 只用于 **B 类**（基组档等），进 ``type_b`` 的单边带；
     A 类的 k 点需要 ``kconv`` 文件，E_F 对齐 / 能量窗 / 积分网格从
-    ``TE.dat`` 直接派生。缺数据的轴写 ``not_assessed``。
+    ``TE.dat`` 或 ``transmission.tsv`` 直接派生。缺数据的轴写 ``not_assessed``。
     """
-    te_path = resolve_te(run_dir)
-    rows, _order = read_te_ordered(te_path)
+    te_path, rows = transport_rows(run_dir)
     if len(rows) < 3:
         raise SmjError("透射谱点数不足（%d），无法做不确定度预算" % len(rows))
 
@@ -467,10 +496,10 @@ def budget(
         warnings.append("透射谱能量范围不足 8 kBT，窗截断项可能不可靠")
 
     type_a = [
-        _term_fermi(te_path, temperature, alignment_uncertainty_ev),
+        _term_fermi(rows, temperature, alignment_uncertainty_ev),
         _term_window(rows, temperature),
         _term_grid(rows, temperature),
-        _term_kpoints(kconv),
+        _term_kpoints(kconv, run_dir, temperature, baseline_log10),
         _term_absent(
             "siesta_quadrature",
             "η（电子温度）与 MeshCutoff 的求积误差需要成对 run；"
@@ -478,7 +507,7 @@ def budget(
             cls="A"),
     ]
     type_b = [
-        _term_basis(variants, baseline_log10),
+        _term_basis(variants, baseline_log10, run_dir, temperature),
         _term_absent("cluster_size",
                      "团簇尺寸属物理漂移（G 不单调、T(E) 峰可能还原），"
                      "须另给 37/60 Au 对照 run，不能由单 run 派生"),

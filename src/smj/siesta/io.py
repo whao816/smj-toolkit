@@ -53,7 +53,9 @@ def verify_files(directory, manifest):
         if Path(name).name != name or not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
             raise StageError(f"invalid manifest filename {name!r}")
         path = Path(directory) / name
-        if not path.is_file() or sha(path) != expected:
+        if not path.is_file():
+            raise StageError(f"missing or changed file (sha256): {path}") from FileNotFoundError(path)
+        if sha(path) != expected:
             raise StageError(f"missing or changed file (sha256): {path}")
 
 

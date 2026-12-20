@@ -267,7 +267,7 @@ class MoleculeDscf(SiestaStage):
 
         lines = ["sha256sum -c input.sha256"]
         for name in STATES:
-            lines.append(launch(ctx, "siesta", f"{name}.fdf") + f" > {name}.out 2>&1")
+            lines.append(launch(ctx, "siesta", f"{name}.fdf", stage=self.name, output=f"{name}.out"))
             # OUTVARS.yml 是复用文件名，三次运行会互相覆盖；按态改名留档，
             # 作为 Emadel 的第二来源（日志缺失时用）。
             lines.append(f"if [ -f OUTVARS.yml ]; then mv OUTVARS.yml {name}.OUTVARS.yml; fi")

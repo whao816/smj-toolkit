@@ -131,6 +131,9 @@ def _run(root: Path, name: str, *, motif="flat", site="top", final="top",
     directory = root / name
     for sub in ("siesta_junction_relax", "junction_analyze", "tbtrans_te"):
         (directory / sub).mkdir(parents=True)
+    (directory / "run_spec.json").write_text(json.dumps({
+        "molecule": {"sha256": "same"}, "config": {"siesta": {"basis": {"Au": "DZP"}}}
+    }), encoding="utf-8")
     geometry = {"contacts": {side: {"motif": motif, "site": site, "height_A": 2.35,
                                    "anchor_id": 1} for side in ("left", "right")}}
     (directory / "siesta_junction_relax" / "geometry.json").write_text(
@@ -219,3 +222,18 @@ def test_collect_run_marks_missing_products(workdir):
     assert record["status"] == "missing"
     assert "siesta_junction_relax/geometry.json" in record["missing"]
     assert "junction_analyze/results.json" in record["missing"]
+
+
+def test_compare_separates_temperature_not_output_hash(workdir):
+    first = collect_run(_run(workdir, "one"))
+    other = _run(workdir, "two")
+    path = other / "junction_analyze/results.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["upstream_sha256"]["transiesta_scf/scf.json"] = "new"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert compare_runs([first, collect_run(other)])["groups"]["flat"]["count"] == 2
+    data["temperature_K"] = 600
+    path.write_text(json.dumps(data), encoding="utf-8")
+    second = collect_run(other)
+    for pair in ([first, second], [second, first]):
+        assert not any(r["eligible"] for r in compare_runs(pair)["rows"])
